@@ -31,6 +31,11 @@ nav a{flex:1;text-align:center;padding:10px 2px;color:var(--mute);text-decoratio
 nav a[aria-current=page]{color:var(--gold2);font-weight:700}nav b{display:block;font-size:1.2rem}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stat{background:var(--deep);border-radius:12px;padding:12px}.stat div{font-size:1.4rem;font-weight:700;color:var(--gold2)}
 .empty{color:var(--mute);font-style:italic}
+.opt,.pal{padding:12px 14px;border:1px solid var(--slate);background:var(--deep);color:var(--ink);cursor:pointer;font:inherit;min-height:46px}
+.opt{display:block;width:100%;text-align:left;margin-bottom:8px;border-radius:12px}.opt[aria-pressed=true]{background:var(--gold);color:#081426;border-color:var(--gold)}
+.opt.ok{border-color:#6fd39a;background:#10392b}.opt.no{border-color:var(--bad);background:#3a1a1f}
+.pals{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.pal{border-radius:10px;padding:8px;text-align:center}.pal.a{background:var(--royal)}.pal.f{border-color:var(--gold2)}.pal.c{outline:2px solid var(--gold2)}
+textarea{width:100%;min-height:200px;padding:12px;border-radius:10px;border:1px solid var(--slate);background:var(--deep);color:var(--ink);font:inherit}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -123,9 +128,6 @@ async function viewHome(){
 <div class="card"><h3>Continue learning</h3><p class="empty">Courses and lessons arrive in a later phase.</p></div>
 <div class="card"><h3>Daily challenge</h3><p class="empty">Not available yet.</p></div>`);
 }
-async function viewExams(){
-  shell("exams", `<h1>Exams & CBT</h1><p>Choose an exam body. Question banks open in the next phase.</p>${EXAMS.map(([,l])=>`<div class="card"><h3>${esc(l)}</h3><p class="empty" style="margin:0">No questions published yet.</p></div>`).join("")}`);
-}
 async function viewSubjects(tab,title){
   shell(tab, `<h1>${title}</h1><p id="p">Loading subjects…</p><div id="l"></div>`);
   const {data,error} = await sb.from("subjects").select("name").eq("is_active",true).order("name");
@@ -139,8 +141,124 @@ async function viewMore(){
   shell("more", `<h1>Your account</h1><div class="card"><h3>${esc(p.full_name||"Unnamed")}</h3><p style="margin:0">${esc(p.email||"")}</p>
 <p style="margin:6px 0 0">Role: ${state.roles.map(esc).join(", ")||"student"}</p></div>
 <div class="card"><h3>Coming in later phases</h3><p class="empty" style="margin:0">Competitions, AI Tutor, study planner, community, rewards, wallet, marketplace.</p></div>
-<button class="btn alt" id="out">Log out</button>`);
+${state.roles.some(r=>["admin","super_admin"].includes(r))?'<a class="btn" href="#admin" style="text-align:center;text-decoration:none;margin-bottom:10px">Admin: create exam</a>':""}<button class="btn alt" id="out">Log out</button>`);
   out.onclick = async () => { await sb.auth.signOut(); };
+}
+
+// ---------- Exams & CBT (Phase 2) ----------
+let run=null, tick=null;
+const fmt=s=>{s=Math.max(0,s|0);const h=(s/3600)|0,m=((s%3600)/60)|0,x=s%60;return (h?h+":":"")+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0")};
+async function viewExams(){
+  shell("exams",`<h1>Exams & CBT</h1><p id="p">Loading exams…</p><div id="l"></div><h2 style="margin-top:22px">Your results</h2><div id="r"><p class="empty">Loading…</p></div>`);
+  const [ex,rs]=await Promise.all([
+    sb.from("exams").select("id,title,duration_minutes,question_count,negative_marking,max_attempts").eq("status","published").order("created_at",{ascending:false}),
+    sb.from("results").select("attempt_id,percentage,passed,created_at,exams(title)").eq("user_id",state.session.user.id).order("created_at",{ascending:false}).limit(20)]);
+  const p=document.getElementById("p");
+  if(ex.error) p.outerHTML=msg("Could not load exams: "+ex.error.message);
+  else { p.textContent=ex.data.length?"Your timer is controlled by the server. Answers save as you go, and the exam submits itself when time is up.":"No exams are published yet.";
+    document.getElementById("l").innerHTML=ex.data.map(e=>`<div class="card"><h3>${esc(e.title)}</h3><p style="margin:0 0 10px">${e.question_count} questions · ${e.duration_minutes} min${e.negative_marking>0?` · −${e.negative_marking} per wrong answer`:""}${e.max_attempts?` · ${e.max_attempts} attempt(s) max`:""}</p><button class="btn" data-start="${e.id}">Start or resume</button></div>`).join("");
+    document.querySelectorAll("[data-start]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="Starting…";const {data,error}=await sb.rpc("start_attempt",{_exam:b.dataset.start});if(error){b.disabled=false;b.textContent="Start or resume";b.insertAdjacentHTML("afterend",msg(error.message));return}location.hash="#exam/"+data;});}
+  const r=document.getElementById("r");
+  r.innerHTML=rs.error?msg("Could not load results: "+rs.error.message):(rs.data.length?rs.data.map(x=>`<a class="card" style="display:block;text-decoration:none;color:inherit" href="#result/${x.attempt_id}"><b>${esc(x.exams?.title||"Exam")}</b><br>${x.percentage}% · ${x.passed?"Passed":"Not passed"} · ${new Date(x.created_at).toLocaleDateString()}</a>`).join(""):'<p class="empty">No results yet. Finish an exam to see it here.</p>');
+}
+async function viewExam(aid){
+  $app.innerHTML=`<div class="wrap"><p>Loading exam…</p></div>`;
+  const {data,error}=await sb.rpc("get_attempt",{_attempt:aid});
+  if(error) return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#exams">Back to exams</a></div>`;
+  if(data.status!=="in_progress"){location.hash="#result/"+aid;return}
+  run={aid,q:data.questions,ans:{},flag:{},i:0,off:new Date(data.server_now)-Date.now(),end:new Date(data.expires_at).getTime(),title:data.title,pal:false,busy:false};
+  for(const [k,v] of Object.entries(data.responses)){if(v.o)run.ans[k]=v.o;if(v.f)run.flag[k]=true}
+  drawExam(); tick=setInterval(timerTick,1000); timerTick();
+}
+function timerTick(){
+  const left=Math.ceil((run.end-(Date.now()+run.off))/1000), t=document.getElementById("tm");
+  if(t){t.textContent=fmt(left);t.style.color=left<300?"var(--bad)":"var(--gold2)"}
+  if(left<=0&&!run.busy){clearInterval(tick);submitExam(true)}
+}
+async function saveQ(qid){
+  const sv=document.getElementById("sv");
+  const {data,error}=await sb.rpc("save_answer",{_attempt:run.aid,_question:qid,_option:run.ans[qid]||null,_flagged:!!run.flag[qid]});
+  if(error){if(sv)sv.innerHTML=`<span style="color:var(--bad)">Not saved: ${esc(error.message)}. Tap your answer again to retry.</span>`;return}
+  if(data==="expired"){clearInterval(tick);location.hash="#result/"+run.aid;return}
+  if(sv)sv.textContent="Saved";
+}
+async function submitExam(auto){
+  const n=run.q.length-Object.keys(run.ans).length;
+  if(!auto&&!confirm(n?`${n} question(s) unanswered. Submit now?`:"Submit your exam now?"))return;
+  run.busy=true;clearInterval(tick);
+  const {error}=await sb.rpc("submit_attempt",{_attempt:run.aid});
+  if(error){run.busy=false;tick=setInterval(timerTick,1000);alert("Could not submit: "+error.message+". Check your connection and try again.");return}
+  location.hash="#result/"+run.aid;
+}
+function drawExam(){
+  const q=run.q[run.i],a=run.ans[q.id],ans=Object.keys(run.ans).length,last=run.i===run.q.length-1;
+  $app.innerHTML=`<div class="wrap" style="padding-bottom:30px">
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5"><div><b>${esc(run.title)}</b><div style="color:var(--mute);font-size:.85rem">${esc(state.profile?.full_name||"")} · Question ${run.i+1} of ${run.q.length}</div></div><div id="tm" style="font-size:1.3rem;font-weight:700;color:var(--gold2)">--:--</div></div>
+<div id="sv" style="min-height:22px;font-size:.85rem;color:var(--mute)"></div>
+<div class="card"><h3 style="font-weight:500">${esc(q.body)}</h3>${q.options.map(o=>`<button class="opt" data-o="${o.id}" aria-pressed="${a===o.id}"><b>${esc(o.label)}.</b> ${esc(o.body)}</button>`).join("")}</div>
+<div class="grid"><button class="btn alt" id="pv" ${run.i?"":"disabled"}>Previous</button><button class="btn alt" id="nx" ${last?"disabled":""}>Next</button><button class="btn alt" id="fl">${run.flag[q.id]?"Unflag":"Flag for review"}</button><button class="btn alt" id="cl" ${a?"":"disabled"}>Clear answer</button></div>
+<button class="btn alt" id="pt" style="margin-top:10px">Question palette (${ans}/${run.q.length} answered)</button>
+${run.pal?`<div class="card" style="margin-top:10px"><div class="pals">${run.q.map((x,j)=>`<button class="pal ${run.ans[x.id]?"a":""} ${run.flag[x.id]?"f":""} ${j===run.i?"c":""}" data-j="${j}" aria-label="Question ${j+1}${run.ans[x.id]?", answered":", unanswered"}${run.flag[x.id]?", flagged":""}">${j+1}${run.flag[x.id]?" ⚑":""}</button>`).join("")}</div></div>`:""}
+<button class="btn" id="sbm" style="margin-top:14px">Submit exam</button></div>`;
+  document.querySelectorAll(".opt").forEach(b=>b.onclick=()=>{run.ans[q.id]=b.dataset.o;drawExam();saveQ(q.id)});
+  pv.onclick=()=>{run.i--;drawExam()};nx.onclick=()=>{run.i++;drawExam()};
+  fl.onclick=()=>{run.flag[q.id]=!run.flag[q.id];drawExam();saveQ(q.id)};
+  cl.onclick=()=>{delete run.ans[q.id];drawExam();saveQ(q.id)};
+  pt.onclick=()=>{run.pal=!run.pal;drawExam()};sbm.onclick=()=>submitExam(false);
+  document.querySelectorAll(".pal").forEach(b=>b.onclick=()=>{run.i=+b.dataset.j;drawExam()});
+  timerTick();
+}
+async function viewResult(aid){
+  $app.innerHTML=`<div class="wrap"><p>Loading result…</p></div>`;
+  const {data,error}=await sb.rpc("get_result_review",{_attempt:aid});
+  if(error){if(/in progress/i.test(error.message)){location.hash="#exam/"+aid;return}return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#exams">Back to exams</a></div>`}
+  const r=data.result;
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#exams">Back to exams</a><h1>${esc(data.title)}</h1>
+<div class="card center"><div class="logo" style="font-size:2.2rem">${r.percentage}%</div><p style="margin:0">${r.passed?"Passed":"Not passed"} · ${r.score} of ${r.max_score} marks</p></div>
+<div class="grid"><div class="stat"><div>${r.correct}</div>Correct</div><div class="stat"><div>${r.incorrect}</div>Incorrect</div><div class="stat"><div>${r.unanswered}</div>Unanswered</div><div class="stat"><div>${fmt(r.time_used_seconds)}</div>Time used</div></div>
+<h2 style="margin-top:20px">Review</h2>${(data.questions||[]).map((q,i)=>`<div class="card"><h3 style="font-weight:500">${i+1}. ${esc(q.body)}</h3>${q.options.map(o=>{const c=(q.correct||[]).includes(o.id),w=q.selected===o.id&&!c;return `<div class="opt ${c?"ok":w?"no":""}"><b>${esc(o.label)}.</b> ${esc(o.body)}${c?" ✓ correct":""}${w?" ✗ your answer":""}</div>`}).join("")}${q.selected?"":'<p class="empty">You did not answer this question.</p>'}${q.explanation?`<p><b>Explanation:</b> ${esc(q.explanation)}</p>`:""}</div>`).join("")}</div>`;
+}
+function parseQs(t){
+  const out=[];
+  t.trim().split(/\n\s*\n/).forEach((b,bi)=>{
+    const q={options:[]};let ans=null;
+    for(const raw of b.split("\n")){const l=raw.trim();if(!l)continue;let m;
+      if(m=l.match(/^Q\d*\s*[:.)]\s*(.+)/i))q.body=m[1];
+      else if(m=l.match(/^Answer\s*:\s*([A-F])\b/i))ans=m[1].toUpperCase();
+      else if(m=l.match(/^Explain\w*\s*:\s*(.+)/i))q.explanation=m[1];
+      else if(m=l.match(/^([A-F])\s*[).:]\s*(.+)/i))q.options.push({label:m[1].toUpperCase(),body:m[2]});
+      else throw new Error(`Question ${bi+1}: could not read the line "${l}"`)}
+    if(!q.body)throw new Error(`Question ${bi+1}: missing the "Q:" line`);
+    if(q.options.length<2)throw new Error(`Question ${bi+1}: needs at least 2 options`);
+    q.correct=q.options.findIndex(o=>o.label===ans);
+    if(q.correct<0)throw new Error(`Question ${bi+1}: missing or invalid "Answer:" line`);
+    out.push(q)});
+  return out;
+}
+async function viewAdmin(){
+  if(!state.roles.some(r=>["admin","super_admin"].includes(r))){location.hash="#home";return}
+  const {data:subs}=await sb.from("subjects").select("id,name").order("name");
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#more">Back</a><h1>Create exam</h1><p>Paste your own questions. Nothing is invented for you.</p>
+<label for="t">Exam title</label><input id="t">
+<label for="eb">Exam body</label><select id="eb">${EXAMS.map(([v,l])=>`<option value="${v}">${esc(l)}</option>`).join("")}<option value="custom">Custom</option></select>
+<label for="sj">Subject (optional)</label><select id="sj"><option value="">None</option>${(subs||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
+<label for="du">Duration (minutes)</label><input id="du" type="number" min="1" value="30" inputmode="numeric">
+<label for="pm">Pass mark (%)</label><input id="pm" type="number" min="0" max="100" value="50" inputmode="numeric">
+<label for="ng">Marks lost per wrong answer</label><input id="ng" type="number" min="0" step="0.25" value="0" inputmode="decimal">
+<label for="ma">Max attempts per student (blank = unlimited)</label><input id="ma" type="number" min="1" inputmode="numeric">
+<label for="sh">Shuffle questions</label><select id="sh"><option value="true">Yes</option><option value="false">No</option></select>
+<label for="qs">Questions</label><textarea id="qs" placeholder="Q: Your question text&#10;A) First option&#10;B) Second option&#10;C) Third option&#10;D) Fourth option&#10;Answer: B&#10;Explain: Optional explanation&#10;&#10;Q: Next question…"></textarea>
+<p style="font-size:.85rem">Leave a blank line between questions.</p><div id="m"></div><button class="btn" id="go">Create exam</button></div>`;
+  go.onclick=async()=>{
+    m.innerHTML="";let qs;
+    try{qs=parseQs(document.getElementById("qs").value)}catch(e){m.innerHTML=msg(e.message);return}
+    if(!t.value.trim()){m.innerHTML=msg("Enter an exam title.");return}
+    go.disabled=true;go.textContent="Creating…";
+    const {error}=await sb.rpc("admin_create_exam",{_exam:{title:t.value.trim(),exam_body:eb.value,subject_id:sj.value,duration_minutes:du.value,pass_mark_pct:pm.value,negative_marking:ng.value,max_attempts:ma.value,shuffle:sh.value},_questions:qs});
+    go.disabled=false;go.textContent="Create exam";
+    m.innerHTML=error?msg(error.message):msg(`Created with ${qs.length} questions. Find it under Exams.`,"ok");
+    if(!error)document.getElementById("qs").value="";
+  };
 }
 
 // ---------- Data + routing ----------
@@ -150,11 +268,15 @@ async function loadUser(){
   state.profile = p.data; state.roles = (r.data||[]).map(x=>x.role);
 }
 function route(){
+  clearInterval(tick);
   if (!configured) return viewSetup();
   if (!state.session) return state.intro ? viewAuth("login") : viewIntro();
   if (!state.profile) return $app.innerHTML = `<div class="wrap">${msg("Your profile could not be loaded. Confirm the Phase 1 SQL ran successfully, then refresh.")}</div>`;
   if (!state.profile.onboarding_done) return viewOnboarding();
-  const t = location.hash.slice(1) || "home";
+  const [t,arg]=(location.hash.slice(1)||"home").split("/");
+  if(t==="exam"&&arg)return viewExam(arg);
+  if(t==="result"&&arg)return viewResult(arg);
+  if(t==="admin")return viewAdmin();
   ({home:viewHome,exams:viewExams,practice:()=>viewSubjects("practice","Practice"),learn:()=>viewSubjects("learn","Learn"),more:viewMore}[t]||viewHome)();
 }
 window.addEventListener("hashchange", route);
