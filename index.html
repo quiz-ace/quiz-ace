@@ -141,7 +141,7 @@ async function viewMore(){
   shell("more", `<h1>Your account</h1><div class="card"><h3>${esc(p.full_name||"Unnamed")}</h3><p style="margin:0">${esc(p.email||"")}</p>
 <p style="margin:6px 0 0">Role: ${state.roles.map(esc).join(", ")||"student"}</p></div>
 <div class="card"><h3>Coming in later phases</h3><p class="empty" style="margin:0">Competitions, AI Tutor, study planner, community, rewards, wallet, marketplace.</p></div>
-${state.roles.some(r=>["admin","super_admin"].includes(r))?'<a class="btn" href="#admin" style="text-align:center;text-decoration:none;margin-bottom:10px">Admin: create exam</a>':""}<button class="btn alt" id="out">Log out</button>`);
+${isAuthor()?'<a class="btn" href="#studio" style="text-align:center;text-decoration:none;margin-bottom:10px">Quiz Studio</a>':""}<button class="btn alt" id="out">Log out</button>`);
   out.onclick = async () => { await sb.auth.signOut(); };
 }
 
@@ -149,7 +149,8 @@ ${state.roles.some(r=>["admin","super_admin"].includes(r))?'<a class="btn" href=
 let run=null, tick=null;
 const fmt=s=>{s=Math.max(0,s|0);const h=(s/3600)|0,m=((s%3600)/60)|0,x=s%60;return (h?h+":":"")+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0")};
 async function viewExams(){
-  shell("exams",`<h1>Exams & CBT</h1><p id="p">Loading exams…</p><div id="l"></div><h2 style="margin-top:22px">Your results</h2><div id="r"><p class="empty">Loading…</p></div>`);
+  shell("exams",`<h1>Exams & CBT</h1><div class="card"><h3>Have an access code?</h3><input id="jc" placeholder="Enter code" autocapitalize="characters" aria-label="Access code"><button class="btn" id="jb" style="margin-top:10px">Join quiz</button><div id="jm"></div></div><p id="p">Loading exams…</p><div id="l"></div><h2 style="margin-top:22px">Your results</h2><div id="r"><p class="empty">Loading…</p></div>`);
+  jb.onclick=async()=>{const c=jc.value.trim();if(!c)return;jb.disabled=true;const {error}=await sb.rpc("join_quiz_by_code",{_code:c});jb.disabled=false;if(error){jm.innerHTML=msg(error.message);return}viewExams()};
   const [ex,rs]=await Promise.all([
     sb.from("exams").select("id,title,duration_minutes,question_count,negative_marking,max_attempts").eq("status","published").order("created_at",{ascending:false}),
     sb.from("results").select("attempt_id,percentage,passed,created_at,exams(title)").eq("user_id",state.session.user.id).order("created_at",{ascending:false}).limit(20)]);
@@ -235,29 +236,85 @@ function parseQs(t){
     out.push(q)});
   return out;
 }
-async function viewAdmin(){
-  if(!state.roles.some(r=>["admin","super_admin"].includes(r))){location.hash="#home";return}
+
+// ---------- Quiz Studio (Phase 3) ----------
+const isAuthor=()=>state.roles.some(r=>["admin","super_admin","teacher","content_creator"].includes(r));
+const isAdminUser=()=>state.roles.some(r=>["admin","super_admin"].includes(r));
+const STATUS={draft:"Draft",pending_review:"Awaiting approval",published:"Published",archived:"Archived"};
+const VIS={private:"Private (only me)",code:"Access code",public:"Public"};
+async function joinCode(code){
+  $app.innerHTML=`<div class="wrap"><p>Joining quiz…</p></div>`;
+  const {error}=await sb.rpc("join_quiz_by_code",{_code:code});
+  if(error)return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#exams">Go to exams</a></div>`;
+  location.hash="#exams";
+}
+async function viewStudio(){
+  if(!isAuthor()){location.hash="#home";return}
+  shell("more",`<a class="link" href="#more">Back</a><h1>Quiz Studio</h1><div id="pend"></div><a class="btn" href="#studio/new" style="text-align:center;text-decoration:none;margin-bottom:14px">New quiz</a><div id="l"><p>Loading your quizzes…</p></div>`);
+  const uid=state.session.user.id;
+  const {data,error}=await sb.from("exams").select("id,title,status,visibility,access_code,question_count,duration_minutes").eq("created_by",uid).order("created_at",{ascending:false});
+  const l=document.getElementById("l");
+  if(error){l.innerHTML=msg("Could not load quizzes: "+error.message);return}
+  l.innerHTML=data.length?data.map(q=>`<div class="card"><h3>${esc(q.title)}</h3><p style="margin:0 0 8px">${STATUS[q.status]||q.status} · ${esc(VIS[q.visibility])} · ${q.question_count} questions · ${q.duration_minutes} min${q.access_code?` · Code ${esc(q.access_code)}`:""}</p>
+<div class="grid"><button class="btn alt" data-a="edit" data-id="${q.id}">Edit</button><button class="btn alt" data-a="prev" data-id="${q.id}">Preview</button>
+<button class="btn alt" data-a="${q.status==="published"||q.status==="pending_review"?"unpub":"pub"}" data-id="${q.id}">${q.status==="published"||q.status==="pending_review"?"Unpublish":"Publish"}</button><button class="btn alt" data-a="dup" data-id="${q.id}">Duplicate</button>
+${q.access_code&&q.status==="published"?`<button class="btn alt" data-a="link" data-id="${q.access_code}" style="grid-column:span 2">Copy share link</button>`:""}</div></div>`).join(""):'<p class="empty">You have not created any quizzes yet. Tap New quiz to start.</p>';
+  l.querySelectorAll("[data-a]").forEach(b=>b.onclick=async()=>{
+    const a=b.dataset.a,id=b.dataset.id;
+    if(a==="edit"){location.hash="#studio/"+id;return}
+    if(a==="link"){const u=location.origin+location.pathname+"#join/"+id;try{await navigator.clipboard.writeText(u);b.textContent="Link copied"}catch(e){prompt("Copy this link",u)}return}
+    b.disabled=true;let r;
+    if(a==="prev")r=await sb.rpc("start_attempt",{_exam:id});
+    else if(a==="pub")r=await sb.rpc("studio_set_status",{_quiz:id,_status:"published"});
+    else if(a==="unpub")r=await sb.rpc("studio_set_status",{_quiz:id,_status:"draft"});
+    else r=await sb.rpc("studio_duplicate",{_quiz:id});
+    if(r.error){alert(r.error.message);b.disabled=false;return}
+    if(a==="prev"){location.hash="#exam/"+r.data;return}
+    if(a==="pub"&&r.data==="pending_review")alert("Public quizzes need admin approval. Yours is now awaiting approval.");
+    viewStudio();
+  });
+  if(isAdminUser()){
+    const pd=await sb.from("exams").select("id,title").eq("status","pending_review");
+    if(pd.data&&pd.data.length){
+      document.getElementById("pend").innerHTML=`<div class="card"><h3>Awaiting your approval</h3>${pd.data.map(x=>`<div style="margin:8px 0"><b>${esc(x.title)}</b><div class="grid"><button class="btn" data-ap="${x.id}">Approve</button><button class="btn alt" data-rj="${x.id}">Send back</button></div></div>`).join("")}</div>`;
+      document.querySelectorAll("[data-ap],[data-rj]").forEach(b=>b.onclick=async()=>{b.disabled=true;const {error}=await sb.rpc("studio_set_status",{_quiz:b.dataset.ap||b.dataset.rj,_status:b.dataset.ap?"published":"draft"});if(error){alert(error.message);b.disabled=false;return}viewStudio()});
+    }
+  }
+}
+const qsToText=qs=>qs.map(q=>"Q: "+q.body+"\n"+q.options.map(o=>o.label+") "+o.body).join("\n")+"\nAnswer: "+q.answer+(q.explanation?"\nExplain: "+q.explanation:"")).join("\n\n");
+async function viewStudioEdit(id){
+  if(!isAuthor()){location.hash="#home";return}
+  $app.innerHTML=`<div class="wrap"><p>Loading…</p></div>`;
+  let Q={title:"",description:"",exam_body:"custom",subject_id:"",difficulty:"",duration_minutes:30,pass_mark_pct:50,negative_marking:0,max_attempts:"",shuffle:true,visibility:"private",access_code:""},qtext="",locked=false;
+  if(id!=="new"){const {data,error}=await sb.rpc("studio_get_quiz",{_quiz:id});if(error)return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#studio">Back</a></div>`;Q=data.quiz;qtext=qsToText(data.questions);locked=data.has_attempts}
   const {data:subs}=await sb.from("subjects").select("id,name").order("name");
-  $app.innerHTML=`<div class="wrap"><a class="link" href="#more">Back</a><h1>Create exam</h1><p>Paste your own questions. Nothing is invented for you.</p>
-<label for="t">Exam title</label><input id="t">
-<label for="eb">Exam body</label><select id="eb">${EXAMS.map(([v,l])=>`<option value="${v}">${esc(l)}</option>`).join("")}<option value="custom">Custom</option></select>
-<label for="sj">Subject (optional)</label><select id="sj"><option value="">None</option>${(subs||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
-<label for="du">Duration (minutes)</label><input id="du" type="number" min="1" value="30" inputmode="numeric">
-<label for="pm">Pass mark (%)</label><input id="pm" type="number" min="0" max="100" value="50" inputmode="numeric">
-<label for="ng">Marks lost per wrong answer</label><input id="ng" type="number" min="0" step="0.25" value="0" inputmode="decimal">
-<label for="ma">Max attempts per student (blank = unlimited)</label><input id="ma" type="number" min="1" inputmode="numeric">
-<label for="sh">Shuffle questions</label><select id="sh"><option value="true">Yes</option><option value="false">No</option></select>
-<label for="qs">Questions</label><textarea id="qs" placeholder="Q: Your question text&#10;A) First option&#10;B) Second option&#10;C) Third option&#10;D) Fourth option&#10;Answer: B&#10;Explain: Optional explanation&#10;&#10;Q: Next question…"></textarea>
-<p style="font-size:.85rem">Leave a blank line between questions.</p><div id="m"></div><button class="btn" id="go">Create exam</button></div>`;
+  const sel=(v,x)=>v==x?"selected":"";
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#studio">Back to Studio</a><h1>${id==="new"?"New quiz":"Edit quiz"}</h1>
+<label for="t">Title</label><input id="t" value="${esc(Q.title)}">
+<label for="ds">Description (optional)</label><input id="ds" value="${esc(Q.description||"")}">
+<label for="eb">Exam type</label><select id="eb">${EXAMS.map(([v,l])=>`<option value="${v}" ${sel(Q.exam_body,v)}>${esc(l)}</option>`).join("")}<option value="custom" ${sel(Q.exam_body,"custom")}>Custom</option></select>
+<label for="sj">Subject (optional)</label><select id="sj"><option value="">None</option>${(subs||[]).map(x=>`<option value="${x.id}" ${sel(Q.subject_id,x.id)}>${esc(x.name)}</option>`).join("")}</select>
+<label for="df">Difficulty</label><select id="df"><option value="">Not set</option>${["easy","medium","hard"].map(d=>`<option value="${d}" ${sel(Q.difficulty,d)}>${d[0].toUpperCase()+d.slice(1)}</option>`).join("")}</select>
+<label for="du">Duration (minutes)</label><input id="du" type="number" min="1" value="${Q.duration_minutes}" inputmode="numeric">
+<label for="pm">Pass mark (%)</label><input id="pm" type="number" min="0" max="100" value="${Q.pass_mark_pct}" inputmode="numeric">
+<label for="ng">Marks lost per wrong answer${locked?" (locked after first attempt)":""}</label><input id="ng" type="number" min="0" step="0.25" value="${Q.negative_marking}" ${locked?"readonly":""} inputmode="decimal">
+<label for="ma">Max attempts per student (blank = unlimited)</label><input id="ma" type="number" min="1" value="${Q.max_attempts??""}" inputmode="numeric">
+<label for="sh">Shuffle questions</label><select id="sh"><option value="true" ${sel(Q.shuffle,true)}>Yes</option><option value="false" ${sel(Q.shuffle,false)}>No</option></select>
+<label for="vs">Who can take it</label><select id="vs">${Object.entries(VIS).map(([v,l])=>`<option value="${v}" ${sel(Q.visibility,v)}>${l}</option>`).join("")}</select>
+<p style="font-size:.85rem">Public quizzes need admin approval before they appear for others.</p>
+<label for="ac">Access code (optional, auto-made if blank)</label><input id="ac" value="${esc(Q.access_code||"")}" autocapitalize="characters">
+<label>Price</label><p style="margin:0">Free. Paid quizzes arrive with the payments phase.</p>
+<label for="qs">Questions${locked?" (locked: this quiz has attempts. Duplicate it to change questions)":""}</label><textarea id="qs" ${locked?"readonly":""} placeholder="Q: Your question&#10;A) First option&#10;B) Second option&#10;Answer: B&#10;Explain: Optional&#10;&#10;Q: Next question…">${esc(qtext)}</textarea>
+<p style="font-size:.85rem">Leave a blank line between questions.</p><div id="m"></div><button class="btn" id="go">Save quiz</button></div>`;
   go.onclick=async()=>{
-    m.innerHTML="";let qs;
-    try{qs=parseQs(document.getElementById("qs").value)}catch(e){m.innerHTML=msg(e.message);return}
-    if(!t.value.trim()){m.innerHTML=msg("Enter an exam title.");return}
-    go.disabled=true;go.textContent="Creating…";
-    const {error}=await sb.rpc("admin_create_exam",{_exam:{title:t.value.trim(),exam_body:eb.value,subject_id:sj.value,duration_minutes:du.value,pass_mark_pct:pm.value,negative_marking:ng.value,max_attempts:ma.value,shuffle:sh.value},_questions:qs});
-    go.disabled=false;go.textContent="Create exam";
-    m.innerHTML=error?msg(error.message):msg(`Created with ${qs.length} questions. Find it under Exams.`,"ok");
-    if(!error)document.getElementById("qs").value="";
+    m.innerHTML="";let qs=null;
+    if(!locked){try{qs=parseQs(document.getElementById("qs").value)}catch(e){m.innerHTML=msg(e.message);return}}
+    if(!t.value.trim()){m.innerHTML=msg("Enter a quiz title.");return}
+    go.disabled=true;go.textContent="Saving…";
+    const {error}=await sb.rpc("studio_save_quiz",{_quiz:id==="new"?null:id,_meta:{title:t.value.trim(),description:ds.value,exam_body:eb.value,subject_id:sj.value,difficulty:df.value,duration_minutes:du.value,pass_mark_pct:pm.value,negative_marking:ng.value,max_attempts:ma.value,shuffle:sh.value,visibility:vs.value,access_code:ac.value},_questions:qs});
+    go.disabled=false;go.textContent="Save quiz";
+    if(error){m.innerHTML=msg(error.message);return}
+    location.hash="#studio";
   };
 }
 
@@ -276,7 +333,9 @@ function route(){
   const [t,arg]=(location.hash.slice(1)||"home").split("/");
   if(t==="exam"&&arg)return viewExam(arg);
   if(t==="result"&&arg)return viewResult(arg);
-  if(t==="admin")return viewAdmin();
+  if(t==="studio")return arg?viewStudioEdit(arg):viewStudio();
+  if(t==="join"&&arg)return joinCode(arg);
+  if(t==="admin")return viewStudio();
   ({home:viewHome,exams:viewExams,practice:()=>viewSubjects("practice","Practice"),learn:()=>viewSubjects("learn","Learn"),more:viewMore}[t]||viewHome)();
 }
 window.addEventListener("hashchange", route);
