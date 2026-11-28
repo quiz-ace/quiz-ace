@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#081426">
+<title>QUIZ ACE</title>
+<style>
+:root{--bg:#081426;--deep:#0B1930;--royal:#173B67;--card:#14263D;--slate:#243750;--gold:#D5AA58;--gold2:#E8C477;--ink:#D8DEE8;--mute:#8FA0B8;--bad:#ff8a8a}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{min-height:100vh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+h1,h2,h3{margin:0 0 .4em;line-height:1.2}h1{font-size:1.7rem}h2{font-size:1.3rem}h3{font-size:1.05rem}
+p{margin:.3em 0 1em;color:var(--mute)}
+.wrap{max-width:520px;margin:0 auto;padding:20px 18px 96px}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:14px;border:1px solid var(--slate)}
+.btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;font:600 1rem inherit;cursor:pointer;background:linear-gradient(135deg,var(--gold),var(--gold2));color:#081426;min-height:48px}
+.btn.alt{background:transparent;color:var(--gold2);border:1px solid var(--gold)}.btn+.btn{margin-top:10px}
+.link{background:none;border:0;color:var(--gold2);font:inherit;text-decoration:underline;cursor:pointer;padding:8px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input,select{width:100%;padding:13px;border-radius:10px;border:1px solid var(--slate);background:var(--deep);color:var(--ink);font:inherit;min-height:48px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--gold2);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{padding:10px 14px;border-radius:999px;border:1px solid var(--slate);background:var(--deep);color:var(--ink);cursor:pointer;font:inherit;min-height:44px}
+.chip[aria-pressed=true]{background:var(--gold);color:#081426;border-color:var(--gold);font-weight:600}
+.msg{padding:12px;border-radius:10px;margin:12px 0;background:var(--deep)}.msg.err{color:var(--bad);border:1px solid var(--bad)}.msg.ok{color:var(--gold2);border:1px solid var(--gold)}
+.center{text-align:center}.logo{font-size:2.4rem;font-weight:800;letter-spacing:.06em;color:var(--gold2)}
+#splash{position:fixed;inset:0;background:radial-gradient(circle at 50% 40%,#173B6755,var(--bg) 60%);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9;transition:opacity .5s}
+#splash.hide{opacity:0;pointer-events:none}#splash .logo{animation:glow 1.6s ease-in-out infinite alternate}
+@keyframes glow{from{text-shadow:0 0 6px #D5AA5855}to{text-shadow:0 0 26px #D5AA58aa}}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--deep);border-top:1px solid var(--slate);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav a{flex:1;text-align:center;padding:10px 2px;color:var(--mute);text-decoration:none;font-size:.78rem;min-height:56px}
+nav a[aria-current=page]{color:var(--gold2);font-weight:700}nav b{display:block;font-size:1.2rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stat{background:var(--deep);border-radius:12px;padding:12px}.stat div{font-size:1.4rem;font-weight:700;color:var(--gold2)}
+.empty{color:var(--mute);font-style:italic}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="splash" role="status" aria-label="Loading QUIZ ACE"><div class="logo">QUIZ ACE</div><p>PREPARE. DOMINATE. SUCCEED.</p></div>
+<div id="app"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script>
+// ======= CONFIGURE THESE TWO LINES (Supabase → Project Settings → API) =======
+const SUPABASE_URL = "https://oatxezhwrwaidljmpayw.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_5aObXD_WeIuYc1bB3Zkr0g_pYX79s8F";
+// =============================================================================
+const configured = !SUPABASE_URL.startsWith("PASTE");
+const sb = configured ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const $app = document.getElementById("app");
+const EXAMS = [["jamb","JAMB UTME"],["waec","WAEC"],["neco","NECO"],["post_utme","Post-UTME"],["general_cbt","General CBT"],["school","School exams"]];
+const SUBJECTS = ["English","Mathematics","Biology","Chemistry","Physics","Economics","Government","Literature","Geography","Civic Education","Computer Studies","Accounting","Commerce","Agricultural Science","Further Mathematics"];
+const LEVELS = ["JSS","SSS 1-2","SSS 3","Post-secondary","University"];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let state = {session:null, profile:null, roles:[], intro:false};
+const msg = (t,k="err") => `<div class="msg ${k}" role="alert">${esc(t)}</div>`;
+const chips = (items, sel, name) => `<div class="chips" data-name="${name}">${items.map(([v,l])=>`<button type="button" class="chip" data-v="${esc(v)}" aria-pressed="${sel.includes(v)}">${esc(l)}</button>`).join("")}</div>`;
+document.addEventListener("click", e => { const c = e.target.closest(".chip"); if (c) c.setAttribute("aria-pressed", c.getAttribute("aria-pressed")!=="true"); });
+const picked = name => [...document.querySelectorAll(`[data-name=${name}] .chip[aria-pressed=true]`)].map(c=>c.dataset.v);
+
+// ---------- Views ----------
+function viewSetup(){ $app.innerHTML = `<div class="wrap"><h1>Almost there</h1>${msg("Open index.html and paste your Supabase Project URL and anon key into the two lines marked CONFIGURE.","err")}</div>`; }
+
+function viewIntro(){ $app.innerHTML = `<div class="wrap center" style="padding-top:12vh"><div class="logo">QUIZ ACE</div><p>PREPARE. DOMINATE. SUCCEED.</p>
+<div class="card"><h2>Learn. Practice. Compete.</h2><p>Exam preparation and digital learning in one account.</p></div>
+<button class="btn" id="signup">Sign up</button><button class="btn alt" id="login">Log in</button></div>`;
+  signup.onclick = () => viewAuth("signup"); login.onclick = () => viewAuth("login"); }
+
+function viewAuth(mode, note=""){
+  const s = mode==="signup";
+  $app.innerHTML = `<div class="wrap"><button class="link" id="back">Back</button><h1>${s?"Create your account":"Welcome back"}</h1>${note}
+<form id="f" novalidate>${s?`<label for="n">Full name</label><input id="n" autocomplete="name" required>
+<label for="r">I am a</label><select id="r"><option value="student">Student</option><option value="parent">Parent or guardian</option><option value="tutor">Tutor</option><option value="teacher">Teacher</option></select>`:""}
+<label for="e">Email</label><input id="e" type="email" autocomplete="email" required>
+<label for="p">Password</label><input id="p" type="password" autocomplete="${s?"new-password":"current-password"}" minlength="8" required>
+<div id="m"></div><button class="btn" style="margin-top:16px">${s?"Create account":"Log in"}</button></form>
+${s?"":`<button class="link" id="forgot">Forgot password?</button>`}
+<button class="link" id="sw">${s?"Have an account? Log in":"New here? Sign up"}</button></div>`;
+  back.onclick = viewIntro; sw.onclick = () => viewAuth(s?"login":"signup");
+  const show = (t,k) => m.innerHTML = msg(t,k);
+  if (!s) forgot.onclick = async () => { if(!e.value) return show("Enter your email first."); const {error}=await sb.auth.resetPasswordForEmail(e.value,{redirectTo:location.href.split("#")[0]}); show(error?error.message:"Reset link sent. Check your email.", error?"err":"ok"); };
+  f.onsubmit = async ev => { ev.preventDefault();
+    if (!e.value || p.value.length<8) return show("Enter your email and a password of at least 8 characters.");
+    if (s && !n.value.trim()) return show("Enter your full name.");
+    const btn = f.querySelector(".btn"); btn.disabled = true; btn.textContent = "Please wait…";
+    const res = s ? await sb.auth.signUp({email:e.value.trim(),password:p.value,options:{data:{full_name:n.value.trim(),signup_role:r.value},emailRedirectTo:location.href.split("#")[0]}})
+                  : await sb.auth.signInWithPassword({email:e.value.trim(),password:p.value});
+    btn.disabled = false; btn.textContent = s?"Create account":"Log in";
+    if (res.error) return show(res.error.message);
+    if (s && !res.data.session) return show("Account created. Check your email and tap the confirmation link, then log in.","ok");
+  };
+}
+
+function viewOnboarding(){
+  $app.innerHTML = `<div class="wrap"><h1>Set up your study profile</h1><p>Everything here is optional. Skip any question.</p>
+<label>Which exams are you preparing for?</label>${chips(EXAMS,[],"goals")}
+<label for="lv">Academic level</label><select id="lv"><option value="">Skip</option>${LEVELS.map(l=>`<option>${esc(l)}</option>`).join("")}</select>
+<label for="dt">Target exam date</label><input id="dt" type="date">
+<label>Subjects you find hardest</label>${chips(SUBJECTS.map(s=>[s,s]),[],"weak")}
+<label for="mn">Daily study time (minutes)</label><input id="mn" type="number" min="0" max="1440" inputmode="numeric">
+<label for="st">How do you learn best?</label><select id="st"><option value="">Skip</option><option>Reading notes</option><option>Watching videos</option><option>Practising questions</option><option>Flashcards</option></select>
+<div id="m"></div><button class="btn" id="save" style="margin-top:18px">Save and continue</button><button class="btn alt" id="skip">Skip for now</button></div>`;
+  const finish = async (withData) => {
+    const uid = state.session.user.id;
+    if (withData) {
+      const {error} = await sb.from("onboarding_preferences").upsert({user_id:uid,exam_goals:picked("goals"),academic_level:lv.value||null,target_exam_date:dt.value||null,weak_subjects:picked("weak"),daily_study_minutes:mn.value?+mn.value:null,learning_style:st.value||null});
+      if (error) return m.innerHTML = msg("Could not save: "+error.message);
+    }
+    const {error:e2} = await sb.from("profiles").update({onboarding_done:true,education_level:withData?(lv.value||null):null}).eq("id",uid);
+    if (e2) return m.innerHTML = msg("Could not finish setup: "+e2.message);
+    await loadUser(); route();
+  };
+  save.onclick = () => finish(true); skip.onclick = () => finish(false);
+}
+
+const TABS = [["home","🏠","Home"],["exams","📝","Exams"],["practice","🎯","Practice"],["learn","📚","Learn"],["more","☰","More"]];
+function shell(tab, html){ $app.innerHTML = `<div class="wrap">${html}</div><nav aria-label="Main">${TABS.map(([k,i,l])=>`<a href="#${k}" ${k===tab?'aria-current="page"':""}><b aria-hidden="true">${i}</b>${l}</a>`).join("")}</nav>`; }
+
+async function viewHome(){
+  const first = (state.profile?.full_name||"").split(" ")[0] || "there";
+  shell("home", `<h1>Hello, ${esc(first)}</h1><p>Here is your study overview.</p>
+<div class="card"><h3>Your stats</h3><div class="grid"><div class="stat"><div>0</div>Exams completed</div><div class="stat"><div>0</div>Day streak</div></div>
+<p class="empty" style="margin:10px 0 0">No activity yet. Real stats appear here after your first exam or practice.</p></div>
+<div class="card"><h3>Continue learning</h3><p class="empty">Courses and lessons arrive in a later phase.</p></div>
+<div class="card"><h3>Daily challenge</h3><p class="empty">Not available yet.</p></div>`);
+}
+async function viewExams(){
+  shell("exams", `<h1>Exams & CBT</h1><p>Choose an exam body. Question banks open in the next phase.</p>${EXAMS.map(([,l])=>`<div class="card"><h3>${esc(l)}</h3><p class="empty" style="margin:0">No questions published yet.</p></div>`).join("")}`);
+}
+async function viewSubjects(tab,title){
+  shell(tab, `<h1>${title}</h1><p id="p">Loading subjects…</p><div id="l"></div>`);
+  const {data,error} = await sb.from("subjects").select("name").eq("is_active",true).order("name");
+  const p = document.getElementById("p");
+  if (error) { p.outerHTML = msg("Could not load subjects: "+error.message); return; }
+  p.textContent = data.length ? "Subjects available. Topics and content come in later phases." : "No subjects yet.";
+  document.getElementById("l").innerHTML = data.map(s=>`<div class="card" style="margin-bottom:8px">${esc(s.name)}</div>`).join("");
+}
+async function viewMore(){
+  const p = state.profile||{};
+  shell("more", `<h1>Your account</h1><div class="card"><h3>${esc(p.full_name||"Unnamed")}</h3><p style="margin:0">${esc(p.email||"")}</p>
+<p style="margin:6px 0 0">Role: ${state.roles.map(esc).join(", ")||"student"}</p></div>
+<div class="card"><h3>Coming in later phases</h3><p class="empty" style="margin:0">Competitions, AI Tutor, study planner, community, rewards, wallet, marketplace.</p></div>
+<button class="btn alt" id="out">Log out</button>`);
+  out.onclick = async () => { await sb.auth.signOut(); };
+}
+
+// ---------- Data + routing ----------
+async function loadUser(){
+  const uid = state.session.user.id;
+  const [p, r] = await Promise.all([sb.from("profiles").select("*").eq("id",uid).single(), sb.from("user_roles").select("role").eq("user_id",uid)]);
+  state.profile = p.data; state.roles = (r.data||[]).map(x=>x.role);
+}
+function route(){
+  if (!configured) return viewSetup();
+  if (!state.session) return state.intro ? viewAuth("login") : viewIntro();
+  if (!state.profile) return $app.innerHTML = `<div class="wrap">${msg("Your profile could not be loaded. Confirm the Phase 1 SQL ran successfully, then refresh.")}</div>`;
+  if (!state.profile.onboarding_done) return viewOnboarding();
+  const t = location.hash.slice(1) || "home";
+  ({home:viewHome,exams:viewExams,practice:()=>viewSubjects("practice","Practice"),learn:()=>viewSubjects("learn","Learn"),more:viewMore}[t]||viewHome)();
+}
+window.addEventListener("hashchange", route);
+
+(async function init(){
+  const t0 = Date.now();
+  if (configured) {
+    const {data} = await sb.auth.getSession(); state.session = data.session;
+    if (state.session) await loadUser();
+    sb.auth.onAuthStateChange(async (ev, s) => { state.session = s; state.profile = null; state.roles = []; if (s) await loadUser(); route(); });
+  }
+  route();
+  setTimeout(() => { splash.classList.add("hide"); setTimeout(()=>splash.remove(),600); }, Math.max(0, 1100-(Date.now()-t0)));
+})();
+</script>
+</body>
+</html>
