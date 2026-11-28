@@ -121,12 +121,20 @@ const TABS = [["home","🏠","Home"],["exams","📝","Exams"],["practice","🎯"
 function shell(tab, html){ $app.innerHTML = `<div class="wrap">${html}</div><nav aria-label="Main">${TABS.map(([k,i,l])=>`<a href="#${k}" ${k===tab?'aria-current="page"':""}><b aria-hidden="true">${i}</b>${l}</a>`).join("")}</nav>`; }
 
 async function viewHome(){
-  const first = (state.profile?.full_name||"").split(" ")[0] || "there";
-  shell("home", `<h1>Hello, ${esc(first)}</h1><p>Here is your study overview.</p>
-<div class="card"><h3>Your stats</h3><div class="grid"><div class="stat"><div>0</div>Exams completed</div><div class="stat"><div>0</div>Day streak</div></div>
-<p class="empty" style="margin:10px 0 0">No activity yet. Real stats appear here after your first exam or practice.</p></div>
-<div class="card"><h3>Continue learning</h3><p class="empty">Courses and lessons arrive in a later phase.</p></div>
-<div class="card"><h3>Daily challenge</h3><p class="empty">Not available yet.</p></div>`);
+  const first=(state.profile?.full_name||"").split(" ")[0]||"there";
+  shell("home",`<h1>Hello, ${esc(first)}</h1>
+<div class="card" id="gm"><p class="empty">Loading…</p></div>
+<div class="card" id="qo"><h3>Question of the day</h3><p class="empty">Loading…</p></div>
+<a class="card" href="#compete" style="display:block;text-decoration:none;color:inherit"><h3>Competition centre</h3><p style="margin:0">Daily challenge, competitions and bonus XP</p></a>
+<div class="card"><h3>Your stats</h3><div id="stt"><p class="empty">Loading…</p></div></div>
+<div class="grid"><a class="btn" href="#practice" style="text-align:center;text-decoration:none">Practice</a><a class="btn alt" href="#mistakes" style="text-align:center;text-decoration:none">Mistakes journal</a>
+<a class="btn alt" href="#leaderboard" style="text-align:center;text-decoration:none">Leaderboards</a><a class="btn alt" href="#achievements" style="text-align:center;text-decoration:none">Achievements</a></div>`);
+  loadGm();loadQotd();
+  const {data,error}=await sb.rpc("my_stats");
+  const e=document.getElementById("stt");if(!e)return;
+  if(error){e.innerHTML=msg("Could not load stats: "+error.message);return}
+  if(!data.exams_completed){e.innerHTML='<p class="empty">No activity yet. Finish an exam or a practice session and your real stats appear here.</p>';return}
+  e.innerHTML=`<div class="grid"><div class="stat"><div>${data.exams_completed}</div>Completed</div><div class="stat"><div>${data.avg_percentage}%</div>Average score</div><div class="stat"><div>${data.accuracy??0}%</div>Answer accuracy</div><div class="stat"><div>${data.questions_answered}</div>Questions answered</div></div><p style="margin:10px 0 0">${data.mistakes_active} active mistake${data.mistakes_active===1?"":"s"} to review.</p>`;
 }
 async function viewSubjects(tab,title){
   shell(tab, `<h1>${title}</h1><p id="p">Loading subjects…</p><div id="l"></div>`);
@@ -140,8 +148,11 @@ async function viewMore(){
   const p = state.profile||{};
   shell("more", `<h1>Your account</h1><div class="card"><h3>${esc(p.full_name||"Unnamed")}</h3><p style="margin:0">${esc(p.email||"")}</p>
 <p style="margin:6px 0 0">Role: ${state.roles.map(esc).join(", ")||"student"}</p></div>
-<div class="card"><h3>Coming in later phases</h3><p class="empty" style="margin:0">Competitions, AI Tutor, study planner, community, rewards, wallet, marketplace.</p></div>
-${isAuthor()?'<a class="btn" href="#studio" style="text-align:center;text-decoration:none;margin-bottom:10px">Quiz Studio</a>':""}<button class="btn alt" id="out">Log out</button>`);
+<a class="btn alt" href="#compete" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">Competition centre</a><a class="btn alt" href="#leaderboard" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">Leaderboards</a><a class="btn alt" href="#achievements" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">Achievements</a><a class="btn alt" href="#mistakes" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">Mistakes journal</a>${isAdminUser()?'<a class="btn" href="#admincomp" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">Manage competitions</a>':""}<div class="card"><label style="display:flex;gap:10px;align-items:center;margin:0;font-weight:500"><input type="checkbox" id="sm" style="width:auto;min-height:0" ${state.profile?.save_mistakes!==false?"checked":""}> Save my wrong answers to the Mistakes journal</label></div><div class="card"><label style="display:flex;gap:10px;align-items:center;margin:0 0 12px;font-weight:500"><input type="checkbox" id="sl" style="width:auto;min-height:0" ${state.profile?.show_on_leaderboards!==false?"checked":""}> Show me on leaderboards</label><label for="dg" style="margin-top:0">Daily goal (questions per day)</label><select id="dg">${[5,10,20,30,50,100].map(n=>`<option ${n===(state.profile?.daily_goal||10)?"selected":""}>${n}</option>`).join("")}</select></div><div class="card"><h3>Coming in later phases</h3><p class="empty" style="margin:0">Competitions, AI Tutor, study planner, community, rewards, wallet, marketplace.</p></div>
+${isAuthor()?'<a class="btn" href="#studio" style="text-align:center;text-decoration:none;margin-bottom:10px">Quiz Studio</a><a class="btn" href="#bank" style="text-align:center;text-decoration:none;margin-bottom:10px">Question bank</a><a class="btn" href="#mocks" style="text-align:center;text-decoration:none;margin-bottom:10px">Mock exams</a>':""}<button class="btn alt" id="out">Log out</button>`);
+  sl.onchange=async()=>{const {error}=await sb.from("profiles").update({show_on_leaderboards:sl.checked}).eq("id",state.session.user.id);if(error){alert(error.message);sl.checked=!sl.checked;return}state.profile.show_on_leaderboards=sl.checked};
+  dg.onchange=async()=>{const {error}=await sb.from("profiles").update({daily_goal:+dg.value}).eq("id",state.session.user.id);if(error){alert(error.message);return}state.profile.daily_goal=+dg.value};
+  sm.onchange=async()=>{const {error}=await sb.from("profiles").update({save_mistakes:sm.checked}).eq("id",state.session.user.id);if(error){alert(error.message);sm.checked=!sm.checked;return}state.profile.save_mistakes=sm.checked};
   out.onclick = async () => { await sb.auth.signOut(); };
 }
 
@@ -152,12 +163,12 @@ async function viewExams(){
   shell("exams",`<h1>Exams & CBT</h1><div class="card"><h3>Have an access code?</h3><input id="jc" placeholder="Enter code" autocapitalize="characters" aria-label="Access code"><button class="btn" id="jb" style="margin-top:10px">Join quiz</button><div id="jm"></div></div><p id="p">Loading exams…</p><div id="l"></div><h2 style="margin-top:22px">Your results</h2><div id="r"><p class="empty">Loading…</p></div>`);
   jb.onclick=async()=>{const c=jc.value.trim();if(!c)return;jb.disabled=true;const {error}=await sb.rpc("join_quiz_by_code",{_code:c});jb.disabled=false;if(error){jm.innerHTML=msg(error.message);return}viewExams()};
   const [ex,rs]=await Promise.all([
-    sb.from("exams").select("id,title,duration_minutes,question_count,negative_marking,max_attempts").eq("status","published").order("created_at",{ascending:false}),
+    sb.from("exams").select("id,title,kind,opens_at,closes_at,duration_minutes,question_count,negative_marking,max_attempts").eq("status","published").in("kind",["quiz","mock"]).order("created_at",{ascending:false}),
     sb.from("results").select("attempt_id,percentage,passed,created_at,exams(title)").eq("user_id",state.session.user.id).order("created_at",{ascending:false}).limit(20)]);
   const p=document.getElementById("p");
   if(ex.error) p.outerHTML=msg("Could not load exams: "+ex.error.message);
   else { p.textContent=ex.data.length?"Your timer is controlled by the server. Answers save as you go, and the exam submits itself when time is up.":"No exams are published yet.";
-    document.getElementById("l").innerHTML=ex.data.map(e=>`<div class="card"><h3>${esc(e.title)}</h3><p style="margin:0 0 10px">${e.question_count} questions · ${e.duration_minutes} min${e.negative_marking>0?` · −${e.negative_marking} per wrong answer`:""}${e.max_attempts?` · ${e.max_attempts} attempt(s) max`:""}</p><button class="btn" data-start="${e.id}">Start or resume</button></div>`).join("");
+    document.getElementById("l").innerHTML=ex.data.map(e=>`<div class="card"><h3>${esc(e.title)}</h3>${e.kind==="mock"?'<p style="margin:0 0 4px;color:var(--gold2)">Mock exam</p>':""}<p style="margin:0 0 10px">${e.question_count} questions · ${e.duration_minutes} min${e.negative_marking>0?` · −${e.negative_marking} per wrong answer`:""}${e.max_attempts?` · ${e.max_attempts} attempt(s) max`:""}${e.opens_at?` · Opens ${new Date(e.opens_at).toLocaleString()}`:""}${e.closes_at?` · Closes ${new Date(e.closes_at).toLocaleString()}`:""}</p><button class="btn" data-start="${e.id}">Start or resume</button></div>`).join("");
     document.querySelectorAll("[data-start]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="Starting…";const {data,error}=await sb.rpc("start_attempt",{_exam:b.dataset.start});if(error){b.disabled=false;b.textContent="Start or resume";b.insertAdjacentHTML("afterend",msg(error.message));return}location.hash="#exam/"+data;});}
   const r=document.getElementById("r");
   r.innerHTML=rs.error?msg("Could not load results: "+rs.error.message):(rs.data.length?rs.data.map(x=>`<a class="card" style="display:block;text-decoration:none;color:inherit" href="#result/${x.attempt_id}"><b>${esc(x.exams?.title||"Exam")}</b><br>${x.percentage}% · ${x.passed?"Passed":"Not passed"} · ${new Date(x.created_at).toLocaleDateString()}</a>`).join(""):'<p class="empty">No results yet. Finish an exam to see it here.</p>');
@@ -215,9 +226,9 @@ async function viewResult(aid){
   if(error){if(/in progress/i.test(error.message)){location.hash="#exam/"+aid;return}return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#exams">Back to exams</a></div>`}
   const r=data.result;
   $app.innerHTML=`<div class="wrap"><a class="link" href="#exams">Back to exams</a><h1>${esc(data.title)}</h1>
-<div class="card center"><div class="logo" style="font-size:2.2rem">${r.percentage}%</div><p style="margin:0">${r.passed?"Passed":"Not passed"} · ${r.score} of ${r.max_score} marks</p></div>
+<div class="card center"><div class="logo" style="font-size:2.2rem">${r.percentage}%</div><p style="margin:0">${r.passed?"Passed":"Not passed"} · ${r.score} of ${r.max_score} marks</p>${data.previous?`<p style="margin:8px 0 0">Previous attempt: ${data.previous.percentage}% (${(r.percentage-data.previous.percentage>=0?"+":"")+(Math.round((r.percentage-data.previous.percentage)*100)/100)} points). Best: ${data.best}%</p>`:""}</div>
 <div class="grid"><div class="stat"><div>${r.correct}</div>Correct</div><div class="stat"><div>${r.incorrect}</div>Incorrect</div><div class="stat"><div>${r.unanswered}</div>Unanswered</div><div class="stat"><div>${fmt(r.time_used_seconds)}</div>Time used</div></div>
-<h2 style="margin-top:20px">Review</h2>${(data.questions||[]).map((q,i)=>`<div class="card"><h3 style="font-weight:500">${i+1}. ${esc(q.body)}</h3>${q.options.map(o=>{const c=(q.correct||[]).includes(o.id),w=q.selected===o.id&&!c;return `<div class="opt ${c?"ok":w?"no":""}"><b>${esc(o.label)}.</b> ${esc(o.body)}${c?" ✓ correct":""}${w?" ✗ your answer":""}</div>`}).join("")}${q.selected?"":'<p class="empty">You did not answer this question.</p>'}${q.explanation?`<p><b>Explanation:</b> ${esc(q.explanation)}</p>`:""}</div>`).join("")}</div>`;
+${data.locked?msg("Correct answers and explanations are shown after the competition ends.","ok"):""}${(r.incorrect&&!data.locked)?'<a class="link" href="#mistakes">Your wrong answers are saved in the Mistakes journal</a>':""}<h2 style="margin-top:20px">Review</h2>${(data.questions||[]).map((q,i)=>`<div class="card"><h3 style="font-weight:500">${i+1}. ${esc(q.body)}</h3>${q.options.map(o=>{const c=(q.correct||[]).includes(o.id),w=q.selected===o.id&&!c;return `<div class="opt ${c?"ok":w?"no":""}"><b>${esc(o.label)}.</b> ${esc(o.body)}${c?" ✓ correct":""}${w?" ✗ your answer":""}</div>`}).join("")}${q.selected?"":'<p class="empty">You did not answer this question.</p>'}${q.explanation?`<p><b>Explanation:</b> ${esc(q.explanation)}</p>`:""}</div>`).join("")}</div>`;
 }
 function parseQs(t){
   const out=[];
@@ -252,7 +263,7 @@ async function viewStudio(){
   if(!isAuthor()){location.hash="#home";return}
   shell("more",`<a class="link" href="#more">Back</a><h1>Quiz Studio</h1><div id="pend"></div><a class="btn" href="#studio/new" style="text-align:center;text-decoration:none;margin-bottom:14px">New quiz</a><div id="l"><p>Loading your quizzes…</p></div>`);
   const uid=state.session.user.id;
-  const {data,error}=await sb.from("exams").select("id,title,status,visibility,access_code,question_count,duration_minutes").eq("created_by",uid).order("created_at",{ascending:false});
+  const {data,error}=await sb.from("exams").select("id,title,status,visibility,access_code,question_count,duration_minutes").eq("created_by",uid).eq("kind","quiz").order("created_at",{ascending:false});
   const l=document.getElementById("l");
   if(error){l.innerHTML=msg("Could not load quizzes: "+error.message);return}
   l.innerHTML=data.length?data.map(q=>`<div class="card"><h3>${esc(q.title)}</h3><p style="margin:0 0 8px">${STATUS[q.status]||q.status} · ${esc(VIS[q.visibility])} · ${q.question_count} questions · ${q.duration_minutes} min${q.access_code?` · Code ${esc(q.access_code)}`:""}</p>
@@ -305,7 +316,10 @@ async function viewStudioEdit(id){
 <label for="ac">Access code (optional, auto-made if blank)</label><input id="ac" value="${esc(Q.access_code||"")}" autocapitalize="characters">
 <label>Price</label><p style="margin:0">Free. Paid quizzes arrive with the payments phase.</p>
 <label for="qs">Questions${locked?" (locked: this quiz has attempts. Duplicate it to change questions)":""}</label><textarea id="qs" ${locked?"readonly":""} placeholder="Q: Your question&#10;A) First option&#10;B) Second option&#10;Answer: B&#10;Explain: Optional&#10;&#10;Q: Next question…">${esc(qtext)}</textarea>
-<p style="font-size:.85rem">Leave a blank line between questions.</p><div id="m"></div><button class="btn" id="go">Save quiz</button></div>`;
+<p style="font-size:.85rem">Leave a blank line between questions.</p>${locked?"":`<details class="card"><summary>Insert from question bank</summary><input id="bq" placeholder="Search published questions" style="margin-top:10px"><button class="btn alt" id="bs" style="margin-top:8px">Search</button><div id="bl2"></div></details>`}<div id="m"></div><button class="btn" id="go">Save quiz</button></div>`;
+  if(!locked){bs.onclick=async()=>{bl2.innerHTML="<p>Searching…</p>";const {data,error}=await sb.rpc("bank_search",{_q:bq.value||null,_status:"published",_limit:10,_full:true});if(error){bl2.innerHTML=msg(error.message);return}
+    bl2.innerHTML=data.rows.length?data.rows.map((r,k)=>`<div class="card" style="margin:8px 0"><div>${esc(r.body.slice(0,120))}</div><button class="btn alt" data-k="${k}" style="margin-top:8px">Add to quiz</button></div>`).join(""):'<p class="empty">No published questions match.</p>';
+    bl2.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{const r=data.rows[+b.dataset.k],ta=document.getElementById("qs");ta.value=(ta.value.trim()?ta.value.trim()+"\n\n":"")+qsToText([r]);b.textContent="Added";b.disabled=true})}}
   go.onclick=async()=>{
     m.innerHTML="";let qs=null;
     if(!locked){try{qs=parseQs(document.getElementById("qs").value)}catch(e){m.innerHTML=msg(e.message);return}}
@@ -315,6 +329,407 @@ async function viewStudioEdit(id){
     go.disabled=false;go.textContent="Save quiz";
     if(error){m.innerHTML=msg(error.message);return}
     location.hash="#studio";
+  };
+}
+
+// ---------- Question bank, import, AI (Phase 4) ----------
+const dl=(name,text,type="text/plain")=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove()};
+async function getSubjects(){if(!state.subs){const {data}=await sb.from("subjects").select("id,name").order("name");state.subs=data||[]}return state.subs}
+const subOpts=(subs,sel)=>`<option value="">Any / none</option>`+subs.map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.name)}</option>`).join("");
+const examOpts=sel=>`<option value="">Not set</option>`+EXAMS.map(([v,l])=>`<option value="${v}" ${v===sel?"selected":""}>${esc(l)}</option>`).join("")+`<option value="custom" ${sel==="custom"?"selected":""}>Custom</option>`;
+const diffOpts=sel=>`<option value="">Not set</option>`+["easy","medium","hard"].map(d=>`<option value="${d}" ${d===sel?"selected":""}>${d[0].toUpperCase()+d.slice(1)}</option>`).join("");
+const csvCell=v=>{v=String(v??"");return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const LET="ABCDEF";
+let bankF={q:"",subject:"",difficulty:"",status:"",page:0};
+const bankArgs=(f,x={})=>({_q:f.q||null,_subject:f.subject||null,_difficulty:f.difficulty||null,_status:f.status||null,_limit:15,_offset:f.page*15,...x});
+
+async function viewBank(){
+  if(!isAuthor()){location.hash="#home";return}
+  const subs=await getSubjects();
+  shell("more",`<a class="link" href="#more">Back</a><h1>Question bank</h1>
+<div class="grid"><a class="btn" href="#bank/new" style="text-align:center;text-decoration:none">New question</a><a class="btn alt" href="#bankimport" style="text-align:center;text-decoration:none">Import</a><a class="btn alt" href="#bankai" style="text-align:center;text-decoration:none">AI generate</a><button class="btn alt" id="ex">Export CSV</button></div>
+<label for="fq">Search</label><input id="fq" type="search" value="${esc(bankF.q)}">
+<label for="fs">Subject</label><select id="fs">${subOpts(subs,bankF.subject)}</select>
+<label for="fd">Difficulty</label><select id="fd">${diffOpts(bankF.difficulty)}</select>
+<label for="ft">Status</label><select id="ft"><option value="">Any</option>${["draft","published","archived"].map(x=>`<option value="${x}" ${x===bankF.status?"selected":""}>${x[0].toUpperCase()+x.slice(1)}</option>`).join("")}</select>
+<div id="bl" style="margin-top:14px"><p>Loading…</p></div>`);
+  const apply=()=>{bankF={q:fq.value.trim(),subject:fs.value,difficulty:fd.value,status:ft.value,page:0};loadBank()};
+  fq.onchange=apply;fs.onchange=apply;fd.onchange=apply;ft.onchange=apply;
+  ex.onclick=async()=>{ex.disabled=true;const {data,error}=await sb.rpc("bank_search",bankArgs({...bankF,page:0},{_limit:500,_offset:0,_full:true}));ex.disabled=false;if(error){alert(error.message);return}
+    const head=["question","option_a","option_b","option_c","option_d","option_e","option_f","answer","explanation","subject","exam","year","difficulty","source","tags","status"];
+    const rows=data.rows.map(r=>[r.body,...[0,1,2,3,4,5].map(i=>r.options?.[i]?.body||""),r.answer,r.explanation,r.subject,r.exam_body,r.year,r.difficulty,r.source,(r.tags||[]).join(";"),r.status]);
+    dl("question-bank.csv",[head,...rows].map(r=>r.map(csvCell).join(",")).join("\n"),"text/csv");
+    if(data.total>500)alert("Exported the first 500 of "+data.total+" questions. Narrow the filters to export the rest.")};
+  loadBank();
+}
+async function loadBank(){
+  const bl=document.getElementById("bl");
+  const {data,error}=await sb.rpc("bank_search",bankArgs(bankF));
+  if(error){bl.innerHTML=msg(error.message);return}
+  const from=data.total?bankF.page*15+1:0,to=Math.min(data.total,(bankF.page+1)*15);
+  bl.innerHTML=(data.rows.length?data.rows.map(r=>`<a class="card" href="#bank/${r.id}" style="display:block;text-decoration:none;color:inherit"><div>${esc(r.body.length>140?r.body.slice(0,140)+"…":r.body)}</div><p style="margin:6px 0 0;font-size:.85rem">${esc([r.subject,r.exam_body&&((EXAMS.find(e=>e[0]===r.exam_body)||[])[1]||r.exam_body),r.year,r.difficulty,r.status,r.source].filter(Boolean).join(", "))}</p></a>`).join(""):'<p class="empty">No questions match. Add one, import a file, or generate with AI.</p>')+`<p class="center" style="font-size:.85rem">${from} to ${to} of ${data.total}</p><div class="grid"><button class="btn alt" id="bp" ${bankF.page?"":"disabled"}>Previous</button><button class="btn alt" id="bn" ${to>=data.total?"disabled":""}>Next</button></div>`;
+  bp.onclick=()=>{bankF.page--;loadBank()};bn.onclick=()=>{bankF.page++;loadBank()};
+}
+async function viewBankEdit(id){
+  if(!isAuthor()){location.hash="#home";return}
+  const subs=await getSubjects();
+  let B={subject_id:"",exam_body:"",year:"",difficulty:"",source:"",tags:[],status:"draft",mine:true},text="";
+  if(id!=="new"){const {data,error}=await sb.rpc("bank_get",{_id:id});if(error)return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#bank">Back</a></div>`;B=data;text=qsToText([data])}
+  const ro=!B.mine&&!isAdminUser();
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#bank">Back to bank</a><h1>${id==="new"?"New question":"Question"}</h1>${ro?msg("This question belongs to someone else. You can read it but not change it.","ok"):""}
+<label for="qs">Question</label><textarea id="qs" ${ro?"readonly":""} placeholder="Q: Your question&#10;A) First option&#10;B) Second option&#10;C) Third option&#10;Answer: B&#10;Explain: Optional">${esc(text)}</textarea>
+<label for="sj">Subject</label><select id="sj" ${ro?"disabled":""}>${subOpts(subs,B.subject_id)}</select>
+<label for="eb">Exam type</label><select id="eb" ${ro?"disabled":""}>${examOpts(B.exam_body)}</select>
+<label for="yr">Year (optional)</label><input id="yr" type="number" value="${B.year??""}" inputmode="numeric" ${ro?"readonly":""}>
+<label for="df">Difficulty</label><select id="df" ${ro?"disabled":""}>${diffOpts(B.difficulty)}</select>
+<label for="sr">Source (optional)</label><input id="sr" value="${esc(B.source||"")}" ${ro?"readonly":""}>
+<label for="tg">Tags (separate with commas)</label><input id="tg" value="${esc((B.tags||[]).join(", "))}" ${ro?"readonly":""}>
+<label for="st">Status</label><select id="st" ${ro?"disabled":""}>${["draft","published","archived"].map(x=>`<option value="${x}" ${x===B.status?"selected":""}>${x[0].toUpperCase()+x.slice(1)}</option>`).join("")}</select>
+<div id="m"></div>${ro?"":`<button class="btn" id="go" style="margin-top:14px">Save question</button>${id!=="new"?'<button class="btn alt" id="del">Delete question</button>':""}`}</div>`;
+  if(ro)return;
+  go.onclick=async()=>{
+    m.innerHTML="";let qs;
+    try{qs=parseQs(document.getElementById("qs").value)}catch(e){m.innerHTML=msg(e.message);return}
+    if(qs.length!==1){m.innerHTML=msg("Enter exactly one question here. Use Import for many.");return}
+    go.disabled=true;go.textContent="Saving…";
+    const {error}=await sb.rpc("bank_save",{_id:id==="new"?null:id,_q:{...qs[0],subject_id:sj.value,exam_body:eb.value,year:yr.value,difficulty:df.value,source:sr.value.trim(),tags:tg.value.split(",").map(x=>x.trim()).filter(Boolean),status:st.value}});
+    go.disabled=false;go.textContent="Save question";
+    if(error){m.innerHTML=msg(error.message);return}
+    location.hash="#bank";
+  };
+  if(typeof del!=="undefined"&&del)del.onclick=async()=>{if(!confirm("Delete this question from the bank? Quizzes that already use a copy are not affected."))return;const {error}=await sb.rpc("bank_delete",{_id:id});if(error){m.innerHTML=msg(error.message);return}location.hash="#bank"};
+}
+
+// ----- Import -----
+function parseCSV(t){const rows=[];let row=[],c="",q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===","){row.push(c);c=""}else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&t[i+1]==="\n")i++;row.push(c);c="";if(row.some(x=>x.trim()!==""))rows.push(row);row=[]}else c+=ch}row.push(c);if(row.some(x=>x.trim()!==""))rows.push(row);return rows}
+function rowFromObj(o,i,subs,def){
+  const g=k=>{const v=o[k];return v==null?"":String(v).trim()};
+  const body=g("question")||g("body");
+  let pairs=[];
+  if(Array.isArray(o.options))o.options.forEach((x,j)=>{const b=String(typeof x==="object"&&x?(x.body??x.text??""):x).trim();if(b)pairs.push({orig:LET[j],body:b})});
+  else LET.split("").forEach(L=>{const v=g("option_"+L.toLowerCase())||g(L.toLowerCase());if(v)pairs.push({orig:L,body:v})});
+  const ans=(g("answer").toUpperCase().match(/[A-F]/)||[""])[0];
+  const idx=pairs.findIndex(x=>x.orig===ans);
+  const fail=e=>({i,error:e,body});
+  if(!body)return fail("Question text is empty");
+  if(pairs.length<2)return fail("Needs at least 2 options");
+  if(idx<0)return fail("Missing or invalid answer letter");
+  let subject_id=def.subject_id;const sn=g("subject");
+  if(sn){const f=subs.find(x=>x.name.toLowerCase()===sn.toLowerCase());if(!f)return fail("Unknown subject: "+sn);subject_id=f.id}
+  let exam_body=def.exam_body;const en=(g("exam")||g("exam_body")).toLowerCase();
+  if(en){const f=EXAMS.find(([v,l])=>v===en||l.toLowerCase()===en)||(en==="custom"?["custom"]:null);if(!f)return fail("Unknown exam type: "+en);exam_body=f[0]}
+  const dn=g("difficulty").toLowerCase();if(dn&&!["easy","medium","hard"].includes(dn))return fail("Difficulty must be easy, medium or hard");
+  const yr=g("year");if(yr&&!/^\d{4}$/.test(yr))return fail("Year must be 4 digits");
+  const tg=Array.isArray(o.tags)?o.tags.map(String):g("tags").split(/[;,|]/).map(x=>x.trim()).filter(Boolean);
+  return {i,body,options:pairs.map((x,j)=>({label:LET[j],body:x.body})),correct:idx,explanation:g("explanation"),subject_id,exam_body,year:yr,difficulty:dn||def.difficulty,source:g("source")||def.source,tags:tg,status:def.status};
+}
+function parseBlocks(t,subs,def){
+  return t.trim().split(/\n\s*\n/).map((b,bi)=>{
+    const i=bi+1,q={options:[]};let ans="";
+    try{
+      for(const raw of b.split("\n")){const l=raw.trim();if(!l)continue;let m;
+        if(m=l.match(/^Q\d*\s*[:.)]\s*(.+)/i))q.body=m[1];
+        else if(m=l.match(/^Answer\s*:\s*([A-F])\b/i))ans=m[1];
+        else if(m=l.match(/^Explain\w*\s*:\s*(.+)/i))q.explanation=m[1];
+        else if(m=l.match(/^([A-F])\s*[).:]\s*(.+)/i))q.options.push(m[2]);
+        else throw new Error('Could not read the line "'+l+'"')}
+      return rowFromObj({body:q.body,options:q.options,answer:ans,explanation:q.explanation},i,subs,def);
+    }catch(e){return {i,error:e.message,body:q.body||b.slice(0,60)}}
+  });
+}
+function parseImport(text,fname,subs,def){
+  const t=text.trim();if(!t)throw new Error("Nothing to import. Choose a file or paste questions.");
+  const lower=(fname||"").toLowerCase();
+  if(lower.endsWith(".json")||/^[\[{]/.test(t)){
+    let j;try{j=JSON.parse(t)}catch(e){throw new Error("This is not valid JSON: "+e.message)}
+    if(!Array.isArray(j))j=j.questions;if(!Array.isArray(j))throw new Error("JSON must be an array of questions.");
+    return j.map((o,k)=>rowFromObj(o||{},k+1,subs,def));
+  }
+  const first=t.split("\n")[0].toLowerCase();
+  if(lower.endsWith(".csv")||(/^(question|body)\s*,/.test(first))){
+    const all=parseCSV(t);const head=all[0].map(x=>x.trim().toLowerCase());
+    return all.slice(1).map((r,k)=>{const o={};head.forEach((h,c)=>o[h]=r[c]);return rowFromObj(o,k+1,subs,def)});
+  }
+  return parseBlocks(t,subs,def);
+}
+async function viewBankImport(){
+  if(!isAuthor()){location.hash="#home";return}
+  const subs=await getSubjects();let parsed=[],dry=null;
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#bank">Back to bank</a><h1>Import questions</h1>
+<p>Supported: CSV, JSON, or pasted text. Word and Excel files are not supported yet: save Excel as CSV first.</p>
+<div class="grid"><button class="btn alt" id="t1">CSV template</button><button class="btn alt" id="t2">JSON template</button></div>
+<label for="fl">File (.csv, .json, .txt)</label><input id="fl" type="file" accept=".csv,.json,.txt,text/plain,text/csv,application/json">
+<label for="tx">Or paste questions</label><textarea id="tx" placeholder="Q: Your question&#10;A) First option&#10;B) Second option&#10;Answer: B&#10;&#10;Q: Next question…"></textarea>
+<h3 style="margin-top:16px">Defaults for rows that leave these blank</h3>
+<label for="dj">Subject</label><select id="dj">${subOpts(subs,"")}</select><label for="de">Exam type</label><select id="de">${examOpts("")}</select>
+<label for="dd">Difficulty</label><select id="dd">${diffOpts("")}</select><label for="ds">Source</label><input id="ds">
+<label for="dt">Save imported questions as</label><select id="dt"><option value="draft">Draft (review before publishing)</option><option value="published">Published</option></select>
+<div id="m"></div><button class="btn" id="pv" style="margin-top:14px">Preview</button><div id="out"></div></div>`;
+  t1.onclick=()=>dl("question-template.csv","question,option_a,option_b,option_c,option_d,option_e,option_f,answer,explanation,subject,exam,year,difficulty,source,tags\n","text/csv");
+  t2.onclick=()=>dl("question-template.json",JSON.stringify([{question:"",options:["","","",""],answer:"A",explanation:"",subject:"",exam:"",year:"",difficulty:"",source:"",tags:[]}],null,2),"application/json");
+  pv.onclick=async()=>{
+    m.innerHTML="";out.innerHTML="";let text=tx.value,name="";
+    if(fl.files[0]){name=fl.files[0].name;text=await fl.files[0].text()}
+    try{parsed=parseImport(text,name,subs,{subject_id:dj.value,exam_body:de.value,difficulty:dd.value,source:ds.value.trim(),status:dt.value})}catch(e){m.innerHTML=msg(e.message);return}
+    if(!parsed.length){m.innerHTML=msg("No questions were found.");return}
+    if(parsed.length>500){m.innerHTML=msg("Import at most 500 questions at a time. Split your file.");return}
+    pv.disabled=true;pv.textContent="Checking…";
+    const good=parsed.filter(r=>!r.error);dry=null;
+    if(good.length){const {data,error}=await sb.rpc("bank_import",{_rows:good,_commit:false});if(error){m.innerHTML=msg(error.message);pv.disabled=false;pv.textContent="Preview";return}dry=data.results}
+    pv.disabled=false;pv.textContent="Preview again";
+    const st=new Map((dry||[]).map(r=>[r.i,r]));
+    const rows=parsed.map(r=>r.error?{i:r.i,status:"error",message:r.error,body:r.body}:{i:r.i,...(st.get(r.i)||{status:"error",message:"Not checked"}),body:r.body});
+    const ok=rows.filter(r=>r.status==="ok").length,du=rows.filter(r=>r.status==="duplicate").length,er=rows.filter(r=>r.status==="error").length;
+    out.innerHTML=`<div class="card" style="margin-top:14px"><h3>Preview</h3><p style="margin:0">${ok} ready, ${du} duplicate, ${er} with errors. Nothing is imported until you confirm. Skipped rows are listed below.</p></div>
+${rows.slice(0,100).map(r=>`<div class="card" style="margin-bottom:8px"><b>${r.status==="ok"?"Ready":r.status==="duplicate"?"Duplicate":"Error"}</b> · row ${r.i}<div>${esc((r.body||"").slice(0,100))}</div>${r.message?`<p style="margin:4px 0 0;color:var(--bad)">${esc(r.message)}</p>`:""}</div>`).join("")}${rows.length>100?`<p class="empty">Showing the first 100 rows.</p>`:""}
+<button class="btn" id="cf" ${ok?"":"disabled"}>Import ${ok} question${ok===1?"":"s"}</button>`;
+    document.getElementById("cf").onclick=async()=>{
+      const b=document.getElementById("cf");b.disabled=true;b.textContent="Importing…";
+      const {data,error}=await sb.rpc("bank_import",{_rows:parsed.filter(r=>!r.error),_commit:true});
+      if(error){b.disabled=false;b.textContent="Try again";out.insertAdjacentHTML("afterbegin",msg(error.message));return}
+      const skipped=rows.map(r=>{const s=data.results.find(x=>x.i===r.i&&!r.message?.startsWith?.("Needs")&&true);return r.status==="error"&&!st.has(r.i)?r:(s&&s.status!=="ok"?{...r,...s}:null)}).filter(Boolean);
+      out.innerHTML=`<div class="card" style="margin-top:14px">${msg(`Imported ${data.inserted} question${data.inserted===1?"":"s"}. ${skipped.length} skipped.`,"ok")}${skipped.map(r=>`<p style="margin:6px 0">Row ${r.i}: ${esc(r.message||r.status)}</p>`).join("")}<a class="btn" href="#bank" style="text-align:center;text-decoration:none;margin-top:10px">Open question bank</a></div>`;
+    };
+  };
+}
+
+// ----- AI generator -----
+async function viewBankAI(){
+  if(!isAuthor()){location.hash="#home";return}
+  const subs=await getSubjects();
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#bank">Back to bank</a><h1>AI question generator</h1>
+<p>AI drafts are never published automatically. Check every question and answer before you accept it.</p>
+<label for="sj">Subject</label><select id="sj">${subOpts(subs,"")}</select><label for="eb">Exam type</label><select id="eb">${examOpts("")}</select>
+<label for="df">Difficulty</label><select id="df">${diffOpts("")}</select><label for="tp">Topic</label><input id="tp" placeholder="For example: Photosynthesis">
+<label for="nt">Study notes (optional)</label><textarea id="nt" style="min-height:130px" placeholder="Paste notes. Questions will use only what is in them."></textarea>
+<label for="ct">How many questions (1 to 20)</label><input id="ct" type="number" min="1" max="20" value="5" inputmode="numeric">
+<div id="m"></div><button class="btn" id="gen" style="margin-top:14px">Generate questions</button><div id="out"></div></div>`;
+  gen.onclick=async()=>{
+    m.innerHTML="";out.innerHTML="";if(!tp.value.trim()&&!nt.value.trim()){m.innerHTML=msg("Enter a topic or paste some notes.");return}
+    gen.disabled=true;gen.textContent="Generating…";
+    const sub=subs.find(x=>x.id===sj.value);
+    const {data,error}=await sb.functions.invoke("generate-questions",{body:{topic:tp.value.trim(),notes:nt.value,count:+ct.value||5,difficulty:df.value,exam:eb.value,subject:sub?sub.name:""}});
+    gen.disabled=false;gen.textContent="Generate again";
+    if(error){let t=error.message||"Request failed";try{const j=await error.context.json();if(j&&j.error)t=j.error}catch(e){}
+      m.innerHTML=msg(/not found|404|Failed to send/i.test(t)?"The AI generator is not set up yet. An administrator needs to deploy the generate-questions function (see the setup steps).":t);return}
+    if(data&&data.configured===false){m.innerHTML=msg("The AI generator is not configured yet. Add the ANTHROPIC_API_KEY secret in Supabase, then try again.");return}
+    if(data&&data.error){m.innerHTML=msg(data.error);return}
+    out.innerHTML=`<h2 style="margin-top:18px">Review drafts</h2>${data.skipped?`<p class="empty">${data.skipped} draft(s) were dropped because they were malformed.</p>`:""}`+data.questions.map((q,k)=>`<div class="card" data-k="${k}"><textarea style="min-height:170px">${esc(qsToText([{body:q.body,options:q.options.map((b,j)=>({label:LET[j],body:b})),answer:q.answer,explanation:q.explanation}]))}</textarea><div class="grid" style="margin-top:8px"><button class="btn" data-ac>Accept as draft</button><button class="btn alt" data-rj>Reject</button></div><div class="cm"></div></div>`).join("");
+    out.querySelectorAll(".card").forEach(c=>{
+      c.querySelector("[data-rj]").onclick=()=>c.remove();
+      c.querySelector("[data-ac]").onclick=async e=>{
+        const b=e.target,cm=c.querySelector(".cm");let qs;
+        try{qs=parseQs(c.querySelector("textarea").value)}catch(er){cm.innerHTML=msg(er.message);return}
+        if(qs.length!==1){cm.innerHTML=msg("Keep one question per card.");return}
+        b.disabled=true;
+        const {error:e2}=await sb.rpc("bank_save",{_id:null,_q:{...qs[0],subject_id:sj.value,exam_body:eb.value,difficulty:df.value,source:"AI-generated",tags:tp.value.trim()?[tp.value.trim()]:[],status:"draft"}});
+        if(e2){b.disabled=false;cm.innerHTML=msg(e2.message);return}
+        c.innerHTML=msg("Saved to the question bank as a draft.","ok");
+      };
+    });
+  };
+}
+
+// ---------- Practice, mocks, Mistakes journal (Phase 5) ----------
+const subOptsN=(subs,sel,cnt,first)=>`<option value="">${first}</option>`+subs.map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.name)} (${cnt[x.id]||0})</option>`).join("");
+async function viewPractice(){
+  const subs=await getSubjects();
+  const bc=await sb.rpc("bank_counts");
+  const cnt=Object.fromEntries(((bc.data&&bc.data.subjects)||[]).map(x=>[x.subject_id,x.count]));
+  const total=bc.data?bc.data.total:0;
+  shell("practice",`<h1>Practice</h1>${bc.error?msg("Could not check available questions: "+bc.error.message):total===0?msg("No published practice questions yet. Question authors need to publish questions in the question bank.","ok"):`<p>${total} practice questions available.</p>`}<div id="mm"></div>
+<div class="card"><h3>Quick start</h3><div class="grid"><button class="btn" id="qd">Daily practice (10)</button><button class="btn alt" id="qw">Weakest subject</button><button class="btn alt" id="qm" style="grid-column:span 2">Practise my mistakes</button></div></div>
+<div class="card"><h3>Custom practice</h3>
+<label for="ps">Subject</label><select id="ps">${subOptsN(subs,"",cnt,"Any subject")}</select>
+<label for="pe">Exam type</label><select id="pe">${examOpts("")}</select>
+<label for="pd">Difficulty</label><select id="pd">${diffOpts("")}</select>
+<label for="pc">Number of questions</label><select id="pc">${[5,10,20,30,50].map(n=>`<option ${n===10?"selected":""}>${n}</option>`).join("")}</select>
+<label for="pn">Time limit in minutes (blank = automatic)</label><input id="pn" type="number" min="1" max="180" inputmode="numeric">
+<button class="btn" id="cs" style="margin-top:14px">Start practice</button></div>
+<div class="card"><h3>Your subject performance</h3><div id="sp"><p class="empty">Loading…</p></div></div>`);
+  const launch=async(cfg,b)=>{mm.innerHTML="";const t0=b.textContent;b.disabled=true;b.textContent="Starting…";const {data,error}=await sb.rpc("start_practice",{_cfg:cfg});b.disabled=false;b.textContent=t0;if(error){mm.innerHTML=msg(error.message);return}location.hash="#exam/"+data};
+  qd.onclick=()=>launch({mode:"custom",count:10},qd);qw.onclick=()=>launch({mode:"weak",count:10},qw);qm.onclick=()=>launch({mode:"mistakes",count:10},qm);
+  cs.onclick=()=>launch({mode:"custom",subject_id:ps.value,exam_body:pe.value,difficulty:pd.value,count:+pc.value,minutes:pn.value},cs);
+  const st=await sb.rpc("my_subject_stats");
+  sp.innerHTML=st.error?msg(st.error.message):(st.data.length?st.data.map(x=>{const pc2=Math.round(x.correct/x.answered*100);return `<div style="margin:10px 0"><b>${esc(x.subject)}</b> · ${pc2}% (${x.correct} of ${x.answered})<div style="background:var(--deep);border-radius:6px;margin-top:4px"><div style="width:${pc2}%;background:var(--gold);height:8px;border-radius:6px"></div></div></div>`}).join(""):'<p class="empty">No data yet. Finish a practice session or exam to see how you are doing in each subject.</p>');
+}
+let mj={tab:"active",page:0};
+async function viewMistakes(){
+  shell("more",`<a class="link" href="#more">Back</a><h1>Mistakes journal</h1><p>Questions you answer wrongly are saved here automatically. You can turn this off in More.</p><button class="btn" id="pm">Practise my mistakes</button><div id="mm"></div>
+<div class="grid" style="grid-template-columns:repeat(3,1fr);margin:14px 0">${[["active","Active"],["mastered","Mastered"],["bookmarked","Saved"]].map(([k,l])=>`<button class="pal ${mj.tab===k?"a c":""}" data-t="${k}">${l}</button>`).join("")}</div><div id="ml"><p>Loading…</p></div>`);
+  pm.onclick=async()=>{pm.disabled=true;const {data,error}=await sb.rpc("start_practice",{_cfg:{mode:"mistakes",count:10}});pm.disabled=false;if(error){mm.innerHTML=msg(error.message);return}location.hash="#exam/"+data};
+  document.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{mj={tab:b.dataset.t,page:0};viewMistakes()});
+  loadMistakes();
+}
+async function loadMistakes(){
+  const ml=document.getElementById("ml");
+  const {data,error}=await sb.rpc("mistakes_list",{_status:mj.tab,_limit:10,_offset:mj.page*10});
+  if(error){ml.innerHTML=msg(error.message);return}
+  const from=data.total?mj.page*10+1:0,to=Math.min(data.total,(mj.page+1)*10);
+  ml.innerHTML=(data.items.length?data.items.map(m=>`<div class="card"><h3 style="font-weight:500">${esc(m.body)}</h3>${m.options.map(o=>`<div class="opt ${o.correct?"ok":""}"><b>${esc(o.label)}.</b> ${esc(o.body)}${o.correct?" ✓ correct":""}</div>`).join("")}${m.explanation?`<p><b>Explanation:</b> ${esc(m.explanation)}</p>`:""}
+<p style="font-size:.85rem;margin:0 0 8px">${esc([m.subject,m.source].filter(Boolean).join(", "))}${m.subject||m.source?". ":""}Wrong ${m.times_wrong} time${m.times_wrong===1?"":"s"}. Last wrong ${new Date(m.last_wrong_at).toLocaleDateString()}. Right in a row since: ${m.correct_streak}.</p>
+<details><summary>Revision history</summary>${m.history.map(h=>`<p style="margin:4px 0;font-size:.85rem">${{wrong:"Answered wrongly",correct:"Answered correctly",mastered:"Marked mastered",reopened:"Reopened"}[h.kind]||h.kind}, ${new Date(h.at).toLocaleDateString()}</p>`).join("")}</details>
+<div class="grid" style="margin-top:8px"><button class="btn alt" data-m="${m.id}" data-v="${!m.mastered}">${m.mastered?"Reopen":"Mark mastered"}</button><button class="btn alt" data-b="${m.id}" data-v="${!m.bookmarked}">${m.bookmarked?"Remove bookmark":"Bookmark"}</button></div></div>`).join(""):'<p class="empty">Nothing here yet.</p>')+`<p class="center" style="font-size:.85rem">${from} to ${to} of ${data.total}</p><div class="grid"><button class="btn alt" id="mp" ${mj.page?"":"disabled"}>Previous</button><button class="btn alt" id="mn" ${to>=data.total?"disabled":""}>Next</button></div>`;
+  mp.onclick=()=>{mj.page--;loadMistakes()};mn.onclick=()=>{mj.page++;loadMistakes()};
+  ml.querySelectorAll("[data-m],[data-b]").forEach(b=>b.onclick=async()=>{b.disabled=true;const v=b.dataset.v==="true";const {error:e2}=await sb.rpc("mistake_update",b.dataset.m?{_id:b.dataset.m,_mastered:v}:{_id:b.dataset.b,_bookmarked:v});if(e2){alert(e2.message);b.disabled=false;return}loadMistakes()});
+}
+// ----- Mock exams (authors) -----
+async function viewMocks(){
+  if(!isAuthor()){location.hash="#home";return}
+  shell("more",`<a class="link" href="#more">Back</a><h1>Mock exams</h1><p>Each student gets a fresh random draw from the published question bank.</p><a class="btn" href="#mock/new" style="text-align:center;text-decoration:none;margin-bottom:14px">New mock exam</a><div id="l"><p>Loading…</p></div>`);
+  const {data,error}=await sb.from("exams").select("id,title,status,visibility,access_code,question_count,duration_minutes,opens_at,closes_at").eq("created_by",state.session.user.id).eq("kind","mock").order("created_at",{ascending:false});
+  const l=document.getElementById("l");
+  if(error){l.innerHTML=msg(error.message);return}
+  l.innerHTML=data.length?data.map(q=>`<div class="card"><h3>${esc(q.title)}</h3><p style="margin:0 0 8px">${STATUS[q.status]||q.status}, ${esc(VIS[q.visibility])}, ${q.question_count} questions, ${q.duration_minutes} min${q.access_code?`, code ${esc(q.access_code)}`:""}${q.opens_at?`. Opens ${new Date(q.opens_at).toLocaleString()}`:""}${q.closes_at?`. Closes ${new Date(q.closes_at).toLocaleString()}`:""}</p>
+<div class="grid"><button class="btn alt" data-a="edit" data-id="${q.id}">Edit</button><button class="btn alt" data-a="prev" data-id="${q.id}">Preview</button><button class="btn alt" data-a="${q.status==="draft"||q.status==="archived"?"pub":"unpub"}" data-id="${q.id}" style="grid-column:span 2">${q.status==="draft"||q.status==="archived"?"Publish":"Unpublish"}</button></div></div>`).join(""):'<p class="empty">No mock exams yet.</p>';
+  l.querySelectorAll("[data-a]").forEach(b=>b.onclick=async()=>{
+    const a=b.dataset.a,id=b.dataset.id;if(a==="edit"){location.hash="#mock/"+id;return}
+    b.disabled=true;let r;
+    if(a==="prev")r=await sb.rpc("start_attempt",{_exam:id});else r=await sb.rpc("studio_set_status",{_quiz:id,_status:a==="pub"?"published":"draft"});
+    if(r.error){alert(r.error.message);b.disabled=false;return}
+    if(a==="prev"){location.hash="#exam/"+r.data;return}
+    if(a==="pub"&&r.data==="pending_review")alert("Public exams need admin approval. Yours is now awaiting approval.");
+    viewMocks();
+  });
+}
+async function viewMockEdit(id){
+  if(!isAuthor()){location.hash="#home";return}
+  const [subs,bc]=await Promise.all([getSubjects(),sb.rpc("bank_counts")]);
+  const cnt=Object.fromEntries(((bc.data&&bc.data.subjects)||[]).map(x=>[x.subject_id,x.count]));
+  let Q={title:"",description:"",exam_body:"custom",duration_minutes:60,pass_mark_pct:50,negative_marking:0,max_attempts:"",shuffle:true,visibility:"private",access_code:"",opens_at:null,closes_at:null,mock_rules:[]};
+  if(id!=="new"){const {data,error}=await sb.from("exams").select("*").eq("id",id).eq("kind","mock").single();if(error)return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#mocks">Back</a></div>`;Q=data}
+  let rules=(Q.mock_rules||[]).map(r=>({subject_id:r.subject_id,count:r.count}));if(!rules.length)rules=[{subject_id:"",count:10}];
+  const loc=iso=>{if(!iso)return"";const d=new Date(iso),z=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`};
+  const sel=(v,x)=>v==x?"selected":"";
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#mocks">Back to mock exams</a><h1>${id==="new"?"New mock exam":"Edit mock exam"}</h1>
+<label for="t">Title</label><input id="t" value="${esc(Q.title)}">
+<label for="ds">Instructions shown to students (optional)</label><input id="ds" value="${esc(Q.description||"")}">
+<label for="eb">Exam type</label><select id="eb">${EXAMS.map(([v,l])=>`<option value="${v}" ${sel(Q.exam_body,v)}>${esc(l)}</option>`).join("")}<option value="custom" ${sel(Q.exam_body,"custom")}>Custom</option></select>
+<h3 style="margin-top:16px">Questions to draw (published bank questions)</h3><div id="rl"></div>
+<label for="du">Duration (minutes)</label><input id="du" type="number" min="1" value="${Q.duration_minutes}" inputmode="numeric">
+<label for="pm">Pass mark (%)</label><input id="pm" type="number" min="0" max="100" value="${Q.pass_mark_pct}" inputmode="numeric">
+<label for="ng">Marks lost per wrong answer</label><input id="ng" type="number" min="0" step="0.25" value="${Q.negative_marking}" inputmode="decimal">
+<label for="ma">Max attempts per student (blank = unlimited)</label><input id="ma" type="number" min="1" value="${Q.max_attempts??""}" inputmode="numeric">
+<label for="sh">Shuffle questions</label><select id="sh"><option value="true" ${sel(Q.shuffle,true)}>Yes</option><option value="false" ${sel(Q.shuffle,false)}>No, keep subject order</option></select>
+<label for="op">Opens (optional)</label><input id="op" type="datetime-local" value="${loc(Q.opens_at)}">
+<label for="cl">Closes (optional)</label><input id="cl" type="datetime-local" value="${loc(Q.closes_at)}">
+<label for="vs">Who can take it</label><select id="vs">${Object.entries(VIS).map(([v,l])=>`<option value="${v}" ${sel(Q.visibility,v)}>${l}</option>`).join("")}</select>
+<label for="ac">Access code (optional, auto-made if blank)</label><input id="ac" value="${esc(Q.access_code||"")}" autocapitalize="characters">
+<div id="m"></div><button class="btn" id="go" style="margin-top:14px">Save mock exam</button></div>`;
+  function drawRules(){
+    rl.innerHTML=rules.map((r,k)=>`<div class="card" style="margin:8px 0"><select data-s="${k}">${subOptsN(subs,r.subject_id,cnt,"Choose subject")}</select><input data-c="${k}" type="number" min="1" max="100" value="${r.count}" inputmode="numeric" style="margin-top:8px" aria-label="Number of questions"><button class="btn alt" data-x="${k}" type="button" style="margin-top:8px">Remove</button></div>`).join("")+`<button class="btn alt" id="ar" type="button">Add subject</button>`;
+    rl.querySelectorAll("[data-s]").forEach(e=>e.onchange=()=>{rules[+e.dataset.s].subject_id=e.value});
+    rl.querySelectorAll("[data-c]").forEach(e=>e.oninput=()=>{rules[+e.dataset.c].count=+e.value});
+    rl.querySelectorAll("[data-x]").forEach(e=>e.onclick=()=>{rules.splice(+e.dataset.x,1);if(!rules.length)rules=[{subject_id:"",count:10}];drawRules()});
+    ar.onclick=()=>{rules.push({subject_id:"",count:10});drawRules()};
+  }
+  drawRules();
+  go.onclick=async()=>{
+    m.innerHTML="";if(!t.value.trim()){m.innerHTML=msg("Enter a title.");return}
+    go.disabled=true;go.textContent="Saving…";
+    const {error}=await sb.rpc("mock_save",{_mock:id==="new"?null:id,_meta:{title:t.value.trim(),description:ds.value,exam_body:eb.value,duration_minutes:du.value,pass_mark_pct:pm.value,negative_marking:ng.value,max_attempts:ma.value,shuffle:sh.value,visibility:vs.value,access_code:ac.value,opens_at:op.value?new Date(op.value).toISOString():"",closes_at:cl.value?new Date(cl.value).toISOString():""},_rules:rules.filter(r=>r.subject_id||r.count).map(r=>({subject_id:r.subject_id,count:r.count}))});
+    go.disabled=false;go.textContent="Save mock exam";
+    if(error){m.innerHTML=msg(error.message);return}
+    location.hash="#mocks";
+  };
+}
+
+// ---------- Gamification, competitions, leaderboards (Phase 6) ----------
+const fmtDT=iso=>new Date(iso).toLocaleString([],{dateStyle:"medium",timeStyle:"short"});
+const bar=pct=>`<div style="background:var(--deep);border-radius:6px;margin-top:4px"><div style="width:${Math.max(0,Math.min(100,pct))}%;background:var(--gold);height:8px;border-radius:6px"></div></div>`;
+async function loadGm(){
+  const {data,error}=await sb.rpc("my_gamification");const e=document.getElementById("gm");if(!e)return;
+  if(error){e.innerHTML=msg("Could not load progress: "+error.message);return}
+  const span=data.xp_next-data.xp_floor,into=data.xp-data.xp_floor;
+  e.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Level ${data.level}</h3><span style="color:var(--gold2)">${data.xp} XP</span></div>${bar(into/span*100)}<p style="margin:4px 0 12px;font-size:.85rem">${data.xp_next-data.xp} XP to level ${data.level+1}</p>
+<div class="grid"><div class="stat"><div>${data.streak}</div>Day streak</div><div class="stat"><div>${data.answered_today}/${data.goal}</div>Today's goal</div></div>${bar(data.answered_today/data.goal*100)}`;
+}
+async function loadQotd(){
+  const e=document.getElementById("qo");if(!e)return;
+  const {data:d,error}=await sb.rpc("qotd_get");
+  if(error){e.innerHTML=`<h3>Question of the day</h3>${msg(error.message)}`;return}
+  if(!d.available){e.innerHTML='<h3>Question of the day</h3><p class="empty">No question yet. One appears as soon as questions are published in the bank.</p>';return}
+  e.innerHTML=`<h3>Question of the day</h3><p style="font-size:.85rem;margin:0 0 8px">${esc([d.subject,d.difficulty].filter(Boolean).join(", "))}${d.streak?`${d.subject||d.difficulty?". ":""}${d.streak}-day streak`:""}</p><div style="margin-bottom:10px">${esc(d.body)}</div>`+
+   d.options.map(o=>`<button class="opt ${d.answered?(o.label===d.correct_label?"ok":(o.label===d.my_label?"no":"")):""}" data-l="${o.label}" ${d.answered?"disabled":""}><b>${esc(o.label)}.</b> ${esc(o.body)}</button>`).join("")+
+   (d.answered?`<p>${d.correct?"Correct!":"Not quite."} ${esc(d.explanation||"")}</p><a class="link" href="#practice">Practise more</a>`:"");
+  e.querySelectorAll("[data-l]").forEach(b=>b.onclick=async()=>{e.querySelectorAll("[data-l]").forEach(x=>x.disabled=true);const {error:e2}=await sb.rpc("qotd_answer",{_label:b.dataset.l});if(e2){alert(e2.message)}loadQotd();loadGm()});
+}
+const PH={live:"Live now",upcoming:"Upcoming",ended:"Ended"};
+async function viewCompete(){
+  shell("more",`<a class="link" href="#more">Back</a><h1>Competition centre</h1><div id="cl"><p>Loading…</p></div><a class="btn alt" href="#leaderboard" style="display:block;text-align:center;text-decoration:none;margin-top:10px">Leaderboards</a>`);
+  const {data,error}=await sb.rpc("competitions_list");const cl=document.getElementById("cl");
+  if(error){cl.innerHTML=msg(error.message);return}
+  cl.innerHTML=(data.daily_error?`<div class="card"><h3>Daily challenge</h3><p style="margin:0">Not available right now: ${esc(data.daily_error)}</p></div>`:"")+
+   (data.items.length?data.items.map(c=>`<a class="card" href="#competition/${c.id}" style="display:block;text-decoration:none;color:inherit"><div style="display:flex;justify-content:space-between"><h3 style="margin:0">${esc(c.title)}</h3><span style="color:${c.phase==="live"?"var(--gold2)":"var(--mute)"}">${PH[c.phase]}</span></div>
+<p style="margin:6px 0 0;font-size:.85rem">${c.kind==="daily"?"Daily challenge. ":""}${fmtDT(c.starts_at)} to ${fmtDT(c.ends_at)}. ${c.participants} taking part.${c.my_status==="submitted"?` You scored ${c.my_percentage}%.`:c.my_status==="in_progress"?" You have an attempt in progress.":c.joined?" You have joined.":""}</p>${c.prize_text?`<p style="margin:4px 0 0;font-size:.85rem">Prize: ${esc(c.prize_text)}</p>`:""}</a>`).join(""):'<p class="empty">No competitions yet.</p>');
+}
+async function viewCompetition(id){
+  shell("more",`<a class="link" href="#compete">Back</a><div id="cp"><p>Loading…</p></div>`);
+  const {data:d,error}=await sb.rpc("competition_leaderboard",{_id:id});const cp=document.getElementById("cp");
+  if(error){cp.innerHTML=msg(error.message);return}
+  const c=d.competition,a=d.my_attempt;
+  let act="";
+  if(d.phase==="upcoming")act=d.joined?msg("You have joined. It opens "+fmtDT(c.starts_at)+".","ok"):(c.kind==="daily"?"":`<button class="btn" id="jn">Join</button>`);
+  else if(d.phase==="live"){
+    if(!a)act=(d.joined||c.kind==="daily")?`<button class="btn" id="st1">Start now</button>`:`<button class="btn" id="jn">Join</button>`;
+    else if(a.status==="in_progress")act=`<button class="btn" id="st2">Resume your attempt</button>`;
+    else act=`<a class="btn alt" href="#result/${a.id}" style="display:block;text-align:center;text-decoration:none">View your result</a>`;
+  }else if(a&&a.status==="submitted")act=`<a class="btn alt" href="#result/${a.id}" style="display:block;text-align:center;text-decoration:none">View your result and answers</a>`;
+  cp.innerHTML=`<h1>${esc(c.title)}</h1><p>${esc(c.description||"")}</p><p style="font-size:.85rem">${PH[d.phase]}. ${fmtDT(c.starts_at)} to ${fmtDT(c.ends_at)}. ${d.participants} taking part.${c.prize_text?` Prize: ${esc(c.prize_text)}.`:""}${(c.xp_prizes||[]).length?` Bonus XP for places 1 to ${c.xp_prizes.length}: ${c.xp_prizes.join(", ")}.`:""}</p><div id="am"></div>${act}
+<h2 style="margin-top:20px">Leaderboard</h2><p style="font-size:.85rem">Ranked by score, then faster time, then earlier finish. One attempt each. Answers stay hidden until the competition ends.</p>
+${d.rows.length?d.rows.map(r=>`<div class="card" style="margin-bottom:6px;${r.me?"border-color:var(--gold)":""}"><b>${r.rank}.</b> ${esc(r.name)}${r.me?" (you)":""}<div style="font-size:.85rem">${r.percentage}% · ${fmt(r.seconds)}${r.xp?` · +${r.xp} XP`:""}</div></div>`).join(""):'<p class="empty">No finished attempts yet.</p>'}`;
+  const run=async(fn,b)=>{b.disabled=true;const {data:x,error:e2}=await fn();if(e2){document.getElementById("am").innerHTML=msg(e2.message);b.disabled=false;return null}return {x}};
+  if(typeof jn!=="undefined"&&jn)jn.onclick=async()=>{const r=await run(()=>sb.rpc("competition_join",{_id:id}),jn);if(r)viewCompetition(id)};
+  if(typeof st1!=="undefined"&&st1)st1.onclick=async()=>{const r=await run(()=>sb.rpc("competition_start",{_id:id}),st1);if(r)location.hash="#exam/"+r.x};
+  if(typeof st2!=="undefined"&&st2)st2.onclick=()=>{location.hash="#exam/"+a.id};
+}
+let lbP="weekly";
+async function viewLeaderboard(){
+  shell("more",`<a class="link" href="#more">Back</a><h1>Leaderboards</h1><div class="grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">${[["daily","Day"],["weekly","Week"],["monthly","Month"],["all","All time"]].map(([k,l])=>`<button class="pal ${lbP===k?"a c":""}" data-p="${k}">${l}</button>`).join("")}</div><p style="font-size:.85rem">Ranked by XP earned from finished exams, practice, challenges and achievements. Ties go to whoever reached the total first. Your name shows as first name and initial. You can hide yourself in More.</p><div id="lb"><p>Loading…</p></div>`);
+  document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{lbP=b.dataset.p;viewLeaderboard()});
+  const {data,error}=await sb.rpc("leaderboard",{_period:lbP});const lb=document.getElementById("lb");
+  if(error){lb.innerHTML=msg(error.message);return}
+  lb.innerHTML=(data.me?`<div class="card" style="border-color:var(--gold)"><b>Your rank: ${data.me.rank}</b> with ${data.me.xp} XP</div>`:'<p class="empty">You are not on this board yet. Earn XP to appear.</p>')+(data.rows.length?data.rows.map(r=>`<div class="card" style="margin-bottom:6px;${r.me?"border-color:var(--gold)":""}"><b>${r.rank}.</b> ${esc(r.name)}${r.me?" (you)":""} <span style="float:right;color:var(--gold2)">${r.xp} XP</span></div>`).join(""):'<p class="empty">Nobody has earned XP in this period yet.</p>');
+}
+async function viewAchievements(){
+  shell("more",`<a class="link" href="#more">Back</a><h1>Achievements</h1><div class="card" id="gm"><p class="empty">Loading…</p></div><div id="al"></div>`);
+  const {data,error}=await sb.rpc("my_gamification");
+  if(error){document.getElementById("al").innerHTML=msg(error.message);return}
+  loadGm();
+  const got=data.achievements.filter(a=>a.earned_at).length;
+  document.getElementById("al").innerHTML=`<p>${got} of ${data.achievements.length} earned.</p>`+data.achievements.map(a=>`<div class="card" style="${a.earned_at?"border-color:var(--gold)":"opacity:.65"}"><b>${esc(a.title)}</b>${a.earned_at?` <span style="color:var(--gold2)">Earned ${new Date(a.earned_at).toLocaleDateString()}</span>`:""}<p style="margin:4px 0 0">${esc(a.description)} (+${a.xp} XP)</p></div>`).join("");
+}
+// ----- Admin: competitions -----
+async function viewAdminComps(){
+  if(!isAdminUser()){location.hash="#home";return}
+  shell("more",`<a class="link" href="#more">Back</a><h1>Manage competitions</h1><p>Create a private quiz in Quiz Studio, publish it, then attach it here. Daily challenges are created automatically.</p><a class="btn" href="#admincomp/new" style="text-align:center;text-decoration:none;margin-bottom:14px">New competition</a><div id="l"><p>Loading…</p></div>`);
+  const {data,error}=await sb.from("competitions").select("id,title,kind,starts_at,ends_at,status,finalized").eq("kind","custom").order("starts_at",{ascending:false});
+  const l=document.getElementById("l");if(error){l.innerHTML=msg(error.message);return}
+  l.innerHTML=data.length?data.map(c=>`<a class="card" href="#admincomp/${c.id}" style="display:block;text-decoration:none;color:inherit"><b>${esc(c.title)}</b><p style="margin:4px 0 0;font-size:.85rem">${c.status}. ${fmtDT(c.starts_at)} to ${fmtDT(c.ends_at)}${c.finalized?". Finalized":""}</p></a>`).join(""):'<p class="empty">No custom competitions yet.</p>';
+}
+async function viewAdminCompEdit(id){
+  if(!isAdminUser()){location.hash="#home";return}
+  const ex=await sb.from("exams").select("id,title,question_count,duration_minutes").eq("kind","quiz").eq("status","published").eq("visibility","private").order("created_at",{ascending:false});
+  let C={title:"",description:"",exam_id:"",starts_at:null,ends_at:null,prize_text:"",xp_prizes:[],status:"published"};
+  if(id!=="new"){const {data,error}=await sb.from("competitions").select("*").eq("id",id).single();if(error)return $app.innerHTML=`<div class="wrap">${msg(error.message)}<a class="link" href="#admincomp">Back</a></div>`;C=data}
+  const loc=iso=>{if(!iso)return"";const d=new Date(iso),z=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`};
+  $app.innerHTML=`<div class="wrap"><a class="link" href="#admincomp">Back</a><h1>${id==="new"?"New competition":"Edit competition"}</h1>
+<label for="t">Title</label><input id="t" value="${esc(C.title)}"><label for="ds">Description</label><input id="ds" value="${esc(C.description||"")}">
+<label for="qz">Quiz (private and published)</label><select id="qz"><option value="">Choose a quiz</option>${(ex.data||[]).map(x=>`<option value="${x.id}" ${x.id===C.exam_id?"selected":""}>${esc(x.title)} (${x.question_count} questions, ${x.duration_minutes} min)</option>`).join("")}</select>
+${ex.error?msg(ex.error.message):(ex.data&&ex.data.length?"":'<p class="empty">No private published quizzes yet. Make one in Quiz Studio first.</p>')}
+<label for="sa">Starts</label><input id="sa" type="datetime-local" value="${loc(C.starts_at)}"><label for="ea">Ends</label><input id="ea" type="datetime-local" value="${loc(C.ends_at)}">
+<label for="pt">Prize description (shown to students)</label><input id="pt" value="${esc(C.prize_text||"")}">
+<label for="xp">Bonus XP for places 1, 2, 3… (comma separated)</label><input id="xp" value="${esc((C.xp_prizes||[]).join(", "))}" placeholder="100, 50, 25">
+<p style="font-size:.85rem">Prizes here are bonus XP, paid automatically after the competition ends. Cash prizes come with the wallet phase.</p>
+<label for="stt2">Status</label><select id="stt2"><option value="published" ${C.status==="published"?"selected":""}>Published</option><option value="draft" ${C.status==="draft"?"selected":""}>Draft (hidden)</option></select>
+<div id="m"></div><button class="btn" id="go" style="margin-top:14px">Save competition</button></div>`;
+  go.onclick=async()=>{
+    m.innerHTML="";if(!t.value.trim()){m.innerHTML=msg("Enter a title.");return}
+    go.disabled=true;go.textContent="Saving…";
+    const {error}=await sb.rpc("competition_save",{_id:id==="new"?null:id,_meta:{title:t.value.trim(),description:ds.value,exam_id:qz.value,starts_at:sa.value?new Date(sa.value).toISOString():"",ends_at:ea.value?new Date(ea.value).toISOString():"",prize_text:pt.value,xp_prizes:xp.value,status:stt2.value}});
+    go.disabled=false;go.textContent="Save competition";
+    if(error){m.innerHTML=msg(error.message);return}
+    location.hash="#admincomp";
   };
 }
 
@@ -333,10 +748,21 @@ function route(){
   const [t,arg]=(location.hash.slice(1)||"home").split("/");
   if(t==="exam"&&arg)return viewExam(arg);
   if(t==="result"&&arg)return viewResult(arg);
+  if(t==="compete")return viewCompete();
+  if(t==="competition"&&arg)return viewCompetition(arg);
+  if(t==="leaderboard")return viewLeaderboard();
+  if(t==="achievements")return viewAchievements();
+  if(t==="admincomp")return arg?viewAdminCompEdit(arg):viewAdminComps();
+  if(t==="mistakes")return viewMistakes();
+  if(t==="mocks")return viewMocks();
+  if(t==="mock"&&arg)return viewMockEdit(arg);
+  if(t==="bank")return arg?viewBankEdit(arg):viewBank();
+  if(t==="bankimport")return viewBankImport();
+  if(t==="bankai")return viewBankAI();
   if(t==="studio")return arg?viewStudioEdit(arg):viewStudio();
   if(t==="join"&&arg)return joinCode(arg);
   if(t==="admin")return viewStudio();
-  ({home:viewHome,exams:viewExams,practice:()=>viewSubjects("practice","Practice"),learn:()=>viewSubjects("learn","Learn"),more:viewMore}[t]||viewHome)();
+  ({home:viewHome,exams:viewExams,practice:viewPractice,learn:()=>viewSubjects("learn","Learn"),more:viewMore}[t]||viewHome)();
 }
 window.addEventListener("hashchange", route);
 
